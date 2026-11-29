@@ -13,6 +13,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
   to `meta.noindex` on synced pages/posts; always pushed, so removing
   the flag clears a previously pushed noindex.
 
+### Fixed
+
+- `itsaplantools export` now recognizes `exports/` changes when run from a platform domain subdirectory of a multi-platform IaC repository, while still treating files outside that domain mirror as dirty.
+
 ## [<version>] - <YYYY-MM-DD>
 
 ### Added
