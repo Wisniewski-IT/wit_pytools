@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Fixed
+
+- `payloadtools theme` appends generated font-face and `--font-var` CSS
+  after the compiled theme CSS, so typeface overrides win over the token
+  defaults instead of being reset by them.
+
 ### Added
 
 - `payloadtools site` pushes `site.yml` `lang:` to `theme.meta.lang` —
