@@ -38,6 +38,8 @@ def git(*args, check=True):
 
 
 def git_dirty_outside_exports():
+    prefix_res = git("rev-parse", "--show-prefix", check=False)
+    prefix = prefix_res.stdout.strip() if prefix_res.returncode == 0 else ""
     res = git("status", "--porcelain")
     for line in res.stdout.splitlines():
         path = line[3:].strip().strip('"')
@@ -45,8 +47,11 @@ def git_dirty_outside_exports():
         # that is not inside exports/
         if " -> " in path:
             path = path.split(" -> ", 1)[1]
+        repo_path = path
+        if prefix and path.startswith(prefix):
+            path = path[len(prefix):]
         if path != EXPORTS_DIR and not path.startswith(EXPORTS_DIR + "/"):
-            return path
+            return repo_path
     return None
 
 

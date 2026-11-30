@@ -117,13 +117,13 @@ upload only when a page links them and are never deleted by the mirror.
 `--file` skips the mirror pass.
 
 `theme --font FAMILY=FILE[:WEIGHT]` uploads font files to `media`
-(sha256-deduped like images) and prepends a generated `@font-face` rule per
+(sha256-deduped like images) and appends a generated `@font-face` rule per
 file to `cssLight`. `FILE` may be a single file, a directory, or a glob —
 all files of the family are uploaded. `WEIGHT` is a single value (`400`)
 or a variable range (`100 900`); when omitted, weight and style are
 inferred from the filename (`*-700`, `*-700italic`, `*-italic`,
 `*-regular`, `*variable` → `100 900`).
-`--font-var VAR=FAMILY` prepends a `:root` block setting
+`--font-var VAR=FAMILY` appends a `:root` block setting
 `--VAR: 'FAMILY'` — use it to repoint the typeface tokens in the compiled
 CSS (e.g. `--font-var "typography-typeface-change-font-here-body=Inter"`).
 

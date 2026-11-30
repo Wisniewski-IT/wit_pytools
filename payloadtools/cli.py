@@ -41,7 +41,7 @@ def _build_parser():
     theme_p.add_argument("--logo", help="brand logo image file for the header")
     theme_p.add_argument(
         "--font", action="append", default=[], metavar="FAMILY=FILE[:WEIGHT]",
-        help="upload font files to media and prepend @font-face "
+        help="upload font files to media and append @font-face "
         "(repeatable; FILE may be a file, directory or glob; WEIGHT "
         "e.g. 400 or '100 900', else inferred from the filename)",
     )
@@ -218,8 +218,8 @@ def _font_var_rules(specs):
     return ":root {\n" + "\n".join(lines) + "\n}"
 
 
-def _font_css_prefix(client, font_specs, var_specs):
-    """Upload fonts and build the CSS block prepended to cssLight."""
+def _font_css_block(client, font_specs, var_specs):
+    """Upload fonts and build the CSS block appended to cssLight."""
     parts = []
     for spec in font_specs:
         family, file_text, weight = _parse_font_spec(spec)
@@ -254,8 +254,9 @@ def _run_theme(args):
     if args.logo:
         payload["logo"] = _ensure_media(client, Path(args.logo))
     if args.font or args.font_var:
-        prefix = _font_css_prefix(client, args.font, args.font_var)
-        payload["cssLight"] = prefix + payload["cssLight"]
+        block = _font_css_block(client, args.font, args.font_var)
+        separator = "" if payload["cssLight"].endswith("\n") else "\n"
+        payload["cssLight"] += separator + block
     try:
         client.update_global("theme", payload)
     finally:

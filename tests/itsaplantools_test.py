@@ -206,6 +206,28 @@ class ExportCase(unittest.TestCase):
             ex.run_export(client, self.cfg, dry_run=True)
         self.assertIn("no teams", str(ctx.exception))
 
+    def test_dirty_check_accepts_domain_exports_prefix(self):
+        def fake_git(*args, check=True):
+            if args == ("rev-parse", "--show-prefix"):
+                return mock.Mock(returncode=0, stdout="itsaplan/", stderr="")
+            if args == ("status", "--porcelain"):
+                return mock.Mock(returncode=0, stdout=" M itsaplan/exports/teams.json\n", stderr="")
+            raise AssertionError(args)
+
+        with mock.patch.object(ex, "git", side_effect=fake_git):
+            self.assertIsNone(ex.git_dirty_outside_exports())
+
+    def test_dirty_check_flags_domain_file_outside_exports(self):
+        def fake_git(*args, check=True):
+            if args == ("rev-parse", "--show-prefix"):
+                return mock.Mock(returncode=0, stdout="itsaplan/", stderr="")
+            if args == ("status", "--porcelain"):
+                return mock.Mock(returncode=0, stdout=" M itsaplan/tools/itsaplan_export.py\n", stderr="")
+            raise AssertionError(args)
+
+        with mock.patch.object(ex, "git", side_effect=fake_git):
+            self.assertEqual(ex.git_dirty_outside_exports(), "itsaplan/tools/itsaplan_export.py")
+
     def test_lock_prevents_concurrent_run(self):
         self.assertIsNotNone(ex.acquire_lock())
         self.assertIsNone(ex.acquire_lock())
