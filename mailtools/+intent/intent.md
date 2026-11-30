@@ -27,4 +27,4 @@ goals:
 tools (which must be stdlib-only, iac-n8n D09) work unmodified.
 Git helpers live outside the package in top-level `wit_pytools/gittools.py`;
 the SigV4 S3 client injected as `archive_account`'s sink lives in top-level
-`wit_pytools/s3.py` (spec `+wit/specs/iac-n8n/staging-inbox-s3`).
+`wit_pytools/s3.py` (spec `+wit/specs/wit-iac/staging-inbox-s3`).

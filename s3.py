@@ -1,7 +1,7 @@
 """AWS Signature V4 S3 client — Python stdlib only (no boto3).
 
 Path-style addressing ``{endpoint}/{bucket}/{key}`` as required by the
-single-host MinIO endpoint (spec: ``+wit/specs/iac-n8n/staging-inbox-s3``).
+single-host MinIO endpoint (spec: ``+wit/specs/wit-iac/staging-inbox-s3``).
 Region is fixed ``us-east-1`` — MinIO/Silo accepts any. Endpoint,
 credentials and bucket are parameters; ``.env`` wiring stays in the CLI
 layer (no env or repo knowledge here).

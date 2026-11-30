@@ -2,7 +2,7 @@
 staging purge, and the directory skeleton filesystem consumers need.
 
 Stdlib only. Object-store sink, host paths and the rules csv come from the
-caller (spec: ``+wit/specs/iac-n8n/staging-inbox-s3``).
+caller (spec: ``+wit/specs/wit-iac/staging-inbox-s3``).
 """
 
 from __future__ import annotations

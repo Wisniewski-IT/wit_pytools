@@ -86,7 +86,7 @@ def test_theme_fonts(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(cli, "PayloadClient", lambda *a, **k: fake)
     css = tmp_path / "light.css"
-    css.write_text(":root{--a:1}")
+    css.write_text(":root{--typography-typeface-body:Roboto}")
     font = tmp_path / "open-sans.woff2"
     font.write_bytes(b"WOFF2-fake")
     code = cli.main([
@@ -102,7 +102,10 @@ def test_theme_fonts(monkeypatch, tmp_path):
     assert "url('/api/media/file/open-sans.woff2') format('woff2')" in css_out
     assert "font-weight: 100 900;" in css_out
     assert "--typography-typeface-body: 'Open Sans';" in css_out
-    assert css_out.endswith(":root{--a:1}")
+    assert css_out.startswith(":root{--typography-typeface-body:Roboto}")
+    override_at = css_out.index("--typography-typeface-body: 'Open Sans'")
+    default_at = css_out.index("--typography-typeface-body:Roboto")
+    assert override_at > default_at
     assert fake.uploads[0]["path"].endswith("open-sans.woff2")
 
 
