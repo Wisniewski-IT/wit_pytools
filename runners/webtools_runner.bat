@@ -14,7 +14,7 @@ set "PYTHONPATH=%PROJECT_ROOT%;%PYTHONPATH%"
 REM space-separated list of webtools subcommands to run
 set "SITES=amex-de-statements mdcc-invoices"
 
-set "OUT=P:\Downloads"
+set "OUT=P:\INBOX"
 set "COUNT=1"
 
 REM browser executable; empty uses --channel default (installed chrome)
