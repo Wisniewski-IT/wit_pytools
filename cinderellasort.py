@@ -3252,7 +3252,8 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
 
 def process_inbox_eval(
         sourcedir, targetdir, clean, clean_nocase, config_object, filemode,
-        replacements, dryrun, overwrite, ftype_sort, ignore_files=''):
+        replacements, dryrun, overwrite, ftype_sort, ignore_files='',
+        include_asserted=True):
     """Re-evaluate files in the inbox !DEFAULT (eval) bowl below targetdir.
 
     Human triage places files under <eval>/<domain>; the subdir name is
@@ -3260,8 +3261,13 @@ def process_inbox_eval(
     confirms the asserted domain; unasserted files move to any resolved
     bowl. Files under <eval>/<domain>-negative are rejected for that
     domain: the rejection is recorded in the negative ledger and the
-    file returns to the INBOX. Unresolved files are recorded for
-    sorting proposals.
+    file is re-evaluated against the current ruleset — a match routes
+    it to the resolved bowl, otherwise it returns to the INBOX.
+    Unresolved files are recorded for sorting proposals.
+
+    With ``include_asserted=False`` files under asserted ``<domain>``
+    dirs are left untouched — they are in human "detailed filing"
+    territory and a rescan must not relocate them.
     """
     default_bowl = _inbox_default_bowl(config_object)
     if not default_bowl:
@@ -3306,30 +3312,12 @@ def process_inbox_eval(
         )
         cleaned_stem = Path(nfile).stem
         if rejected:
+            # record the rejection first — the ledger entry filters the
+            # rejected domain out of the re-evaluation below
             _inbox_negative_add(targetdir, nfile, rejected, dryrun)
-            movefile(
-                str(source.parent), source.name, str(sourcedir), nfile,
-                filemode, overwrite=overwrite, dryrun=dryrun,
-            )
-            for sidecar in _inbox_sidecar_candidates(source, cleaned_stem):
-                if sidecar == source or not sidecar.is_file():
-                    continue
-                sidecar_name = _inbox_sidecar_move_name(
-                    sidecar, cleaned_stem
-                )
-                movefile(
-                    str(sidecar.parent), sidecar.name, str(sourcedir),
-                    sidecar_name, filemode,
-                    overwrite=overwrite, dryrun=dryrun,
-                )
-            message = (
-                f"Inbox eval: {source.name} rejected for "
-                f"{rejected}, returned to INBOX"
-            )
-            log_message(message, level="INFO")
-            print(message)
-            continue
         asserted = domain_names.get(first.casefold(), '')
+        if asserted and not include_asserted:
+            continue
         markup_path = source.with_suffix('.md')
         markup = markup_path if markup_path.is_file() else None
         # Re-classify so a ruleset updated since the last run takes effect.
@@ -3350,6 +3338,9 @@ def process_inbox_eval(
         if resolved == default_bowl:
             resolved = ''
         resolved_domain = _inbox_bowl_domain(resolved, staging)
+        # a file may never resolve back into its rejected domain
+        if rejected and resolved_domain.casefold() == rejected.casefold():
+            resolved = ''
         # A positive assertion wins over a stored rejection.
         if (
             resolved
@@ -3365,12 +3356,37 @@ def process_inbox_eval(
             or resolved_domain.casefold() == asserted.casefold()
         )
         if not confirmed:
-            _inbox_record_proposal(
-                nfile, markup, proposed_bowl=asserted or None,
-                routing_question=jev_settings(config_object).get(
-                    'routing_question'
-                ),
-            )
+            if rejected:
+                # rejected and still unresolved -> back to the INBOX
+                movefile(
+                    str(source.parent), source.name, str(sourcedir), nfile,
+                    filemode, overwrite=overwrite, dryrun=dryrun,
+                )
+                for sidecar in _inbox_sidecar_candidates(source, cleaned_stem):
+                    if sidecar == source or not sidecar.is_file():
+                        continue
+                    sidecar_name = _inbox_sidecar_move_name(
+                        sidecar, cleaned_stem
+                    )
+                    movefile(
+                        str(sidecar.parent), sidecar.name, str(sourcedir),
+                        sidecar_name, filemode,
+                        overwrite=overwrite, dryrun=dryrun,
+                    )
+                message = (
+                    f"Inbox eval: {source.name} rejected for "
+                    f"{rejected}, returned to INBOX"
+                )
+            else:
+                _inbox_record_proposal(
+                    nfile, markup, proposed_bowl=asserted or None,
+                    routing_question=jev_settings(config_object).get(
+                        'routing_question'
+                    ),
+                )
+                continue
+            log_message(message, level="INFO")
+            print(message)
             continue
         # Confirmed files move to the resolved bowl (review/<domain>);
         # acceptance is a manual move to the approved <domain> dir.
@@ -4150,7 +4166,7 @@ def cinderellasort(
         process_inbox_eval(
             sourcedir, targetdir, clean, clean_nocase, config_object,
             filemode, replacements, dryrun, overwrite, ftype_sort,
-            ignore_files=ignore_files,
+            ignore_files=ignore_files, include_asserted=False,
         )
 
     _write_inbox_proposals(targetdir, dryrun)
