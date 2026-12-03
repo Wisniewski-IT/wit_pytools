@@ -89,7 +89,7 @@ def isvalidsort(sourcedir, ftype_sort, ignore_files='', ignore_dirs=''):
         if _is_ignored_dir(subdir, sourcedir, ignore_dirs):
             continue
         for file in files:
-            if matchstring(file.casefold(), ignore_files):
+            if matchstring(file, ignore_files):
                 continue
             for ftype in ftype_sort.split(','):
                 if file.casefold().endswith(ftype.strip()):
@@ -99,13 +99,22 @@ def isvalidsort(sourcedir, ftype_sort, ignore_files='', ignore_dirs=''):
     return False
 
 def matchstring(file, matchtable=''):
+    """True when any comma-separated token occurs in file.
+
+    Case-insensitive by default; a '!' token prefix matches
+    case-sensitively. Pass the original-case name.
+    """
     if not matchtable:
         return False
+    folded = file.casefold()
     for token in matchtable.split(','):
         token = token.strip()
         if not token:
             continue
-        if token in file:
+        if token.startswith('!'):
+            if token[1:] and token[1:] in file:
+                return True
+        elif token.casefold() in folded:
             return True
     return False
 
@@ -120,7 +129,7 @@ def _is_ignored_dir(path, root, ignore_dirs):
     except ValueError:
         parts = Path(path).parts
     return any(
-        matchstring(part.casefold(), ignore_dirs) for part in parts
+        matchstring(part, ignore_dirs) for part in parts
     )
 
 def merge_common_rules(config_object, common_configfile):
@@ -312,7 +321,8 @@ def _split_inbox_crits(critlist):
 
     Format: 'name_crits;content_crits' - left of ';' matches the cleaned
     filename only, right of ';' matches the markup content only. Crit
-    logic ('++' AND, '--' NOT) is in _crit_terms/_crit_match.
+    logic ('++' AND, '--' NOT, '!' case-sensitive) is in
+    _crit_terms/_crit_match.
     """
     name_part, _, content_part = critlist.partition(';')
     parse = lambda part: [
@@ -338,10 +348,17 @@ def _crit_terms(crit):
     ]
 
 
-def _crit_match(crit, text, *, fold=False):
-    """True when all '++' parts occur in text and no '--' group fully does."""
+def _crit_match(crit, text):
+    """True when all '++' parts occur in text and no '--' group fully does.
+
+    Case-insensitive by default; a crit starting with '!' matches
+    case-sensitively.
+    """
+    sensitive = crit.startswith('!')
+    if sensitive:
+        crit = crit[1:]
     required, forbidden = _crit_terms(crit)
-    if fold:
+    if not sensitive:
         text = text.casefold()
         required = [part.casefold() for part in required]
         forbidden = [
@@ -366,13 +383,13 @@ def bowldir_inbox(file, config_object='', markup_path=None):
         if markup_path.is_file():
             content = markup_path.read_text(
                 encoding='utf-8', errors='replace'
-            ).casefold()
+            )
             for (bowl, critlist) in bowls:
                 if "!DEFAULT" in critlist:
                     default_bowl = bowl
                     continue
                 for crit in _split_inbox_crits(critlist)[1]:
-                    if _crit_match(crit, content, fold=True):
+                    if _crit_match(crit, content):
                         return '/' + bowl
 
     # Second pass: filename-based matching (generic terms as fallback)
@@ -418,12 +435,19 @@ def bowldir(file, config_object='', file_path=None, check_content=False):
                     crit = crit.strip()
                     if not crit:
                         continue
+                    # '!' prefix: case-sensitive content search
+                    sensitive = crit.startswith('!')
+                    if sensitive:
+                        crit = crit[1:]
                     required, forbidden = _crit_terms(crit)
+                    flags = 0 if sensitive else re.IGNORECASE
 
                     def _found(part):
                         try:
                             return bool(
-                                document_find_regex(file_path_obj, part)
+                                document_find_regex(
+                                    file_path_obj, part, flags=flags
+                                )
                             )
                         except RuntimeError:
                             return False
@@ -678,7 +702,7 @@ def bowldir_gps_tags(file, config_object='', image_coords=None):
             return ''
     return ''
 
-def cleanfilename(file, clean, clean_nocase, replacements, subdir='', convert_numbers=True):
+def cleanfilename(file, clean, replacements, subdir='', convert_numbers=True):
     filename, file_extension = os.path.splitext(os.path.join(subdir, file))
     if len(subdir) > 0:
         nfile = os.path.basename(subdir)
@@ -688,14 +712,18 @@ def cleanfilename(file, clean, clean_nocase, replacements, subdir='', convert_nu
     if convert_numbers:
         nfile = convert_numerals_arabic_western(nfile)
         
-    # case-sensitive remove strings from removelist
+    # remove strings from removelist: case-insensitive, '!' = sensitive
     for rstring in clean.split(','):
-        rstring = prepregex(rstring)
-        nfile = nfile.replace(rstring, '')
-    # ignore case remove strings from removelist
-    for rstring in clean_nocase.split(','):
-        rstring = prepregex(rstring)
-        nfile = re.sub(rstring,'', nfile, flags=re.IGNORECASE)
+        rstring = rstring.strip()
+        if not rstring:
+            continue
+        sensitive = rstring.startswith('!')
+        if sensitive:
+            rstring = rstring[1:]
+        nfile = re.sub(
+            prepregex(rstring), '', nfile,
+            flags=0 if sensitive else re.IGNORECASE,
+        )
     # replace strings from replacements list
     for rstring, nstring in replacements.items():
         rstring = prepregex(rstring)
@@ -789,7 +817,7 @@ def prepsort(config_object, targetdir, prepfilter = False):
     # CHECK _unpack dir
     # CHECK SORT Lists for ,, and < 2
 
-def handle_emails(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite):
+def handle_emails(file, sourcedir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite):
     from wit_pytools.mailtools import parse_msg
     try:
         log_message(_('Handling MSG: {}').format(os.path.join(sourcedir, file)))
@@ -813,32 +841,32 @@ def handle_emails(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, c
                     maildata[i] = ""
             
             nfile = maildata[0]+'_'+maildata[1]+'_'+project_name+'_'+maildata[2]+'.msg'
-            nfile = cleanfilename(nfile, clean, clean_nocase, replacements)
+            nfile = cleanfilename(nfile, clean, replacements)
             bowl = bowldir_email(nfile, config_object)
             movefile(sourcedir, file, targetdir + bowl, nfile, filemode)
         else:
             #TODO check
             log_message("No mail information available or incomplete data.")
-            nfile = cleanfilename(file.name, clean, clean_nocase, replacements)
+            nfile = cleanfilename(file.name, clean, replacements)
             bowl = bowldir_email(nfile, config_object)
             movefile(sourcedir, file, targetdir + bowl, nfile, filemode, dryrun=dryrun)
     except Exception as e:
         print(f"Error handling MSG file {file.name}: {e}")
         # Fallback to using the original filename
-        nfile = cleanfilename(file.name, clean, clean_nocase, replacements)
+        nfile = cleanfilename(file.name, clean, replacements)
         if not dryrun and filemode == 'win':
             bowl = bowldir_email(nfile, config_object)
             movefile(sourcedir, file, targetdir + bowl, nfile, filemode, dryrun=dryrun)
     return
 
-def handle_gps(file, sourcedir, targetdir, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite):
+def handle_gps(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite):
     # Check if this is a supported image file type (JPEG or JPG) that we should process
     file_ext = os.path.splitext(file.name)[1].lower()
     if file_ext in ['.jpg', '.jpeg'] and '_nogps' not in file.name.lower():
         from wit_pytools.imgtools import img_getgps
         try:
             # Clean the filename if clean parameters are provided
-            nfile = cleanfilename(file.name, clean, clean_nocase, replacements) if clean else file.name
+            nfile = cleanfilename(file.name, clean, replacements) if clean else file.name
             log_message(_('Handling GPS: {}').format(os.path.join(sourcedir, file.name)))
             image_coords = img_getgps(sourcedir, file.name)
             # Handle images without GPS data
@@ -1012,7 +1040,6 @@ def _anonymize_single_file(
     config_object,
     settings,
     clean,
-    clean_nocase,
     replacements,
     dryrun,
     ignore_append,
@@ -1034,7 +1061,7 @@ def _anonymize_single_file(
     if source_path.resolve() in mapping_family_paths(settings['mapping_file']):
         return
     cleaned_name = normalize_spaces(
-        cleanfilename(filename, clean, clean_nocase, replacements)
+        cleanfilename(filename, clean, replacements)
     )
     if not bowldir_anonymize(cleaned_name, config_object):
         return
@@ -1085,7 +1112,6 @@ def process_pending_anonymization(
     config_object,
     settings,
     clean,
-    clean_nocase,
     replacements,
     recursive,
     dryrun,
@@ -1123,7 +1149,7 @@ def process_pending_anonymization(
             if source_path.resolve() in mapping_family:
                 continue
             cleaned_name = normalize_spaces(
-                cleanfilename(filename, clean, clean_nocase, replacements)
+                cleanfilename(filename, clean, replacements)
             )
             if not bowldir_anonymize(cleaned_name, config_object):
                 continue
@@ -2034,7 +2060,7 @@ def _find_existing_docprep_markup(targetdir, relative_path, bowl, names):
     return None
 
 
-def handle_docprep(file, sourcedir, targetdir, bowl, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, mode=None):
+def handle_docprep(file, sourcedir, targetdir, bowl, clean, config_object, filemode, replacements, dryrun, overwrite, mode=None):
     """Create Markdown and its sidecar next to the source document."""
     settings = docprep_settings(config_object)
     source = file if isinstance(file, Path) else Path(os.path.join(sourcedir, str(file)))
@@ -2044,7 +2070,7 @@ def handle_docprep(file, sourcedir, targetdir, bowl, clean, clean_nocase, config
     relative_path = source.relative_to(source_root)
     cleaned_stem = Path(
         normalize_spaces(
-            cleanfilename(source.name, clean, clean_nocase, replacements)
+            cleanfilename(source.name, clean, replacements)
         )
     ).stem
     output_path = source.with_suffix('.md')
@@ -2494,14 +2520,14 @@ def _inbox_negative_remove(targetdir, nfile, bowl, dryrun):
 _inbox_eml_threads = {}
 
 
-def _inbox_eml_threads_build(sourcedir, clean, clean_nocase, replacements, ignore_files):
+def _inbox_eml_threads_build(sourcedir, clean, replacements, ignore_files):
     """Thread groups + message-id duplicates per directory, once per run."""
     from wit_pytools.mailtools import eml_thread_members
     key = str(Path(sourcedir).resolve())
     if key not in _inbox_eml_threads:
         groups, dropped = {}, []
         for path in Path(sourcedir).glob('*.eml'):
-            if matchstring(path.name.casefold(), ignore_files):
+            if matchstring(path.name, ignore_files):
                 continue
             groups[path.name] = eml_thread_members(sourcedir, path, dropped=dropped)
         _inbox_eml_threads[key] = {
@@ -2511,29 +2537,29 @@ def _inbox_eml_threads_build(sourcedir, clean, clean_nocase, replacements, ignor
     return _inbox_eml_threads[key]
 
 
-def _inbox_eml_thread_file(source, sourcedir, clean, clean_nocase, replacements, ignore_files=''):
+def _inbox_eml_thread_file(source, sourcedir, clean, replacements, ignore_files=''):
     """Return the thread members of an .eml source, or None if it is alone."""
     entry = _inbox_eml_threads_build(
-        sourcedir, clean, clean_nocase, replacements, ignore_files
+        sourcedir, clean, replacements, ignore_files
     )
     members = entry['groups'].get(source.name) or []
     return members if len(members) > 1 else None
 
 
-def _inbox_eml_is_duplicate(source, sourcedir, clean, clean_nocase, replacements, ignore_files=''):
+def _inbox_eml_is_duplicate(source, sourcedir, clean, replacements, ignore_files=''):
     """True when the .eml duplicates another file's Message-ID."""
     entry = _inbox_eml_threads_build(
-        sourcedir, clean, clean_nocase, replacements, ignore_files
+        sourcedir, clean, replacements, ignore_files
     )
     return source.name in entry['dropped']
 
 
-def _inbox_eml_thread_path(sourcedir, members, clean, clean_nocase, replacements):
+def _inbox_eml_thread_path(sourcedir, members, clean, replacements):
     """Shared thread markup path: '<date> <cleaned stem of earliest member>.md'."""
     earliest_path, headers = members[0]
     earliest_stem = Path(
         normalize_spaces(
-            cleanfilename(earliest_path.name, clean, clean_nocase, replacements)
+            cleanfilename(earliest_path.name, clean, replacements)
         )
     ).stem
     date = headers.get('date')
@@ -3051,7 +3077,7 @@ def _inbox_jev_bowl(markup_path, config_object):
     )
 
 
-def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, skip_unmatched=True, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False):
+def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite, skip_unmatched=True, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False):
     """Sort a file into an inbox bowl together with its markup sidecars.
 
     Supported documents get a Markdown variant next to the source via the
@@ -3078,7 +3104,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
     if sheet_music and docprep_settings(config_object)['transcode_sheetmusic']:
         _inbox_audiveris_score(source, config_object, dryrun)
     nfile = normalize_spaces(
-        cleanfilename(source.name, clean, clean_nocase, replacements)
+        cleanfilename(source.name, clean, replacements)
     )
     cleaned_stem = Path(nfile).stem
     log_message(_('Handling Inbox: {}').format(source), level="INFO")
@@ -3088,7 +3114,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
     default_bowl = _inbox_default_bowl(config_object)
 
     if source.suffix.lower() == '.eml' and email_threads and _inbox_eml_is_duplicate(
-            source, sourcedir, clean, clean_nocase, replacements, ignore_files):
+            source, sourcedir, clean, replacements, ignore_files):
         message = f"Inbox: duplicate mail discarded: {source.name}"
         log_message(message, level="INFO")
         print(message)
@@ -3111,7 +3137,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
         # carry the JEV fields.
         if source.suffix.lower() == '.eml' and email_threads:
             eml_members = _inbox_eml_thread_file(
-                source, sourcedir, clean, clean_nocase, replacements,
+                source, sourcedir, clean, replacements,
                 ignore_files,
             )
         if eml_members:
@@ -3119,7 +3145,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
             # after the earliest member; it is created once and copied into
             # each member's bowl.
             markup_path = _inbox_eml_thread_path(
-                sourcedir, eml_members, clean, clean_nocase, replacements
+                sourcedir, eml_members, clean, replacements
             )
             if not markup_path.is_file():
                 if dryrun:
@@ -3147,7 +3173,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
         ):
             try:
                 handle_docprep(
-                    source, sourcedir, targetdir, '', clean, clean_nocase,
+                    source, sourcedir, targetdir, '', clean,
                     config_object, filemode, replacements, dryrun, overwrite,
                     # Scores get text-layer markup only: the JEV tags and
                     # crits need it, the notation is already in the .mxl.
@@ -3251,7 +3277,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, clean_nocase, config_object,
 
 
 def process_inbox_eval(
-        sourcedir, targetdir, clean, clean_nocase, config_object, filemode,
+        sourcedir, targetdir, clean, config_object, filemode,
         replacements, dryrun, overwrite, ftype_sort, ignore_files='',
         include_asserted=True):
     """Re-evaluate files in the inbox !DEFAULT (eval) bowl below targetdir.
@@ -3293,7 +3319,7 @@ def process_inbox_eval(
             continue
         if not source.name.lower().endswith(sort_suffixes):
             continue
-        if matchstring(source.name.casefold(), ignore_files):
+        if matchstring(source.name, ignore_files):
             continue
         if _inbox_is_sidecar(source):
             continue
@@ -3308,7 +3334,7 @@ def process_inbox_eval(
                 first[:-len('-negative')].casefold(), ''
             )
         nfile = normalize_spaces(
-            cleanfilename(source.name, clean, clean_nocase, replacements)
+            cleanfilename(source.name, clean, replacements)
         )
         cleaned_stem = Path(nfile).stem
         if rejected:
@@ -3548,12 +3574,12 @@ def handle_gen_img(file, sourcedir, targetdir, bowl, config_object, filemode, dr
     return True
 
 
-def handle_pdf(file, sourcedir, targetdir, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, check_content=False):
+def handle_pdf(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite, check_content=False):
     # Check if this is a PDF file
     if file.name.lower().endswith('.pdf'):
         try:
             log_message(_('Handling PDF: {}').format(os.path.join(sourcedir, file)))
-            nfile = cleanfilename(file.name, clean, clean_nocase, replacements)
+            nfile = cleanfilename(file.name, clean, replacements)
             nfile = normalize_spaces(nfile)
             file_path = file if isinstance(file, Path) else Path(os.path.join(sourcedir, str(file)))
             bowl = bowldir(nfile, config_object, file_path=file_path, check_content=check_content)
@@ -3563,7 +3589,7 @@ def handle_pdf(file, sourcedir, targetdir, clean, clean_nocase, config_object, f
             log_message(f"Error handling PDF file {file.name}: {e}", level="ERROR")
     return
 
-def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name=False, dir_file_count=None, dirname=None, skip_unmatched=True, check_content=False, ignore_append=False, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False):
+def handlefile(file, sourcedir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name=False, dir_file_count=None, dirname=None, skip_unmatched=True, check_content=False, ignore_append=False, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False):
     # First check if the file matches any of the specified file types
     file_matches_type = False
     file_ext = ''
@@ -3582,7 +3608,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
     if bowllist_inbox(config_object):
         print("Handle Inbox Bowls")
         handle_inbox(
-            file, sourcedir, targetdir, clean, clean_nocase, config_object,
+            file, sourcedir, targetdir, clean, config_object,
             filemode, replacements, dryrun, overwrite,
             skip_unmatched=skip_unmatched,
             email_threads=email_threads,
@@ -3595,7 +3621,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
 
     ## Handle Doc_prep Bowls (conversion before sorting) ##
     if file_ext in DOCPREP_CONVERTERS and bowllist_docprep(config_object):
-        nfile = normalize_spaces(cleanfilename(file.name, clean, clean_nocase, replacements))
+        nfile = normalize_spaces(cleanfilename(file.name, clean, replacements))
         docprep_bowl = bowldir_docprep(nfile, config_object)
         if docprep_bowl:
             print("Handle Doc_prep Bowls")
@@ -3605,7 +3631,6 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
                 targetdir,
                 docprep_bowl,
                 clean,
-                clean_nocase,
                 config_object,
                 filemode,
                 replacements,
@@ -3625,13 +3650,13 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
     ## Handle PDF Bowls ##
     if file.name.lower().endswith('.pdf'):
         print("Handle PDF Bowls")
-        handle_pdf(file, sourcedir, targetdir, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, check_content=check_content)
+        handle_pdf(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite, check_content=check_content)
         return
     
     ## Handle E-Mail Bowls ##
     if bowllist_email(config_object):
         print("Handle E-Mail Bowls")
-        handle_emails(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite)
+        handle_emails(file, sourcedir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite)
         return
 
     # Handle GPS tags if enabled
@@ -3656,7 +3681,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
     has_gps_bowls = bowllist_gps(config_object)
     if has_gps_bowls:
         print("Handle GPS Bowls")
-        if handle_gps(file, sourcedir, targetdir, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite):
+        if handle_gps(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite):
             # If GPS handling was successful (file was moved), we're done
             return
         # If GPS handling returned False (no GPS data) and gps_moved_unmatched is False, skip further processing
@@ -3672,7 +3697,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
         # Check if we should use directory name instead of filename
         if use_directory_name and dir_file_count == 1 and dirname:
             # For directory names, don't treat them as filenames with extensions.
-            # Apply clean/clean_nocase/replacements to the entire dirname, then add file extension.
+            # Apply clean/replacements to the entire dirname, then add file extension.
             cleaned_dirname = cleanfilestring(dirname)  # Remove invalid chars first
             # Apply clean list (case-sensitive)
             if clean and clean != "NOTdefined":
@@ -3680,12 +3705,6 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
                     if rstring:
                         rstring_escaped = prepregex(rstring)
                         cleaned_dirname = re.sub(rstring_escaped, '', cleaned_dirname)
-            # Apply clean_nocase list (case-insensitive)
-            if clean_nocase and clean_nocase != "NOTdefined":
-                for rstring in clean_nocase.split(','):
-                    if rstring:
-                        rstring_escaped = prepregex(rstring)
-                        cleaned_dirname = re.sub(rstring_escaped, '', cleaned_dirname, flags=re.IGNORECASE)
             # Apply replacements
             if replacements:
                 for rstring, nstring in replacements.items():
@@ -3697,7 +3716,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
             print(f"  Using directory name: {cleaned_dirname} (count={dir_file_count})")
             nfile = cleaned_dirname + file_ext
         else:
-            nfile = cleanfilename(file.name, clean, clean_nocase, replacements)
+            nfile = cleanfilename(file.name, clean, replacements)
         
         bowl = bowldir(nfile, config_object, file_path=file, check_content=check_content)
         # Only move if a bowl was found and it's not empty
@@ -3718,7 +3737,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, clean_nocase, conf
 
     ## Handle Anonymize bowls (files still in sourcedir) ##
     if bowllist_anonymize(config_object):
-        nfile = normalize_spaces(cleanfilename(file.name, clean, clean_nocase, replacements))
+        nfile = normalize_spaces(cleanfilename(file.name, clean, replacements))
         if bowldir_anonymize(nfile, config_object):
             print("Handle Anonymize Bowls")
             log_message(
@@ -3768,19 +3787,19 @@ def _walk_source(sourcedir, recursive, ignore_files='', ignore_dirs=''):
             # prune ignored directories so their subtree is not followed
             dirs[:] = [
                 d for d in dirs
-                if not matchstring(d.casefold(), ignore_dirs)
+                if not matchstring(d, ignore_dirs)
             ]
             yield root, dirs, [
                 f for f in files
-                if not matchstring(f.casefold(), ignore_files)
+                if not matchstring(f, ignore_files)
             ]
         return
     yield sourcedir, [], [
         f for f in os.listdir(sourcedir)
-        if not matchstring(f.casefold(), ignore_files)
+        if not matchstring(f, ignore_files)
         and not (
             os.path.isdir(os.path.join(sourcedir, f))
-            and matchstring(f.casefold(), ignore_dirs)
+            and matchstring(f, ignore_dirs)
         )
     ]
 
@@ -3827,11 +3846,8 @@ def cinderellasort(
     ftype_sort = (table["ftype_sort"].casefold())
     ftype_delete = (table["ftype_delete"].casefold()) if "ftype_delete" in table else "NOTdefined"
     clean = (table["clean"]) if "clean" in table else "NOTdefined"
-    clean_nocase = (table["clean_nocase"].casefold()) if "clean_nocase" in table else "NOTdefined"
     trash = (table['trash']) if "trash" in table else "NOTdefined"
-    trash_nocase = (table['trash_nocase'].casefold()) if "trash_nocase" in table else "NOTdefined"
     has_trash = trash != "NOTdefined"
-    has_trash_nocase = trash_nocase != "notdefined"
     ignore_files = (table['ignore_files'].casefold()) if "ignore_files" in table else ""
     ignore_dirs = (table['ignore_dirs'].casefold()) if "ignore_dirs" in table else ""
     ignore_dir_tokens = [
@@ -3928,9 +3944,9 @@ def cinderellasort(
         except ValueError:
             single_relative_parent = None
         single_ignored = matchstring(
-            getncfilename(single).casefold(), ignore_files
+            getncfilename(single), ignore_files
         ) or any(
-            matchstring(part.casefold(), ignore_dirs)
+            matchstring(part, ignore_dirs)
             for part in (
                 single_relative_parent.parts
                 if single_relative_parent is not None
@@ -3981,7 +3997,7 @@ def cinderellasort(
         if single_ignored:
             print(f"Skipping ignored file: {file_name}")
         elif file_path.is_file():
-            handlefile(file_path, file_dir, targetdir, ftype_sort, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, skip_unmatched=skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup)
+            handlefile(file_path, file_dir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, skip_unmatched=skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup)
             _anonymize_single_file(
                 file_path,
                 file_dir,
@@ -3990,7 +4006,6 @@ def cinderellasort(
                 config_object,
                 anonymize_config,
                 clean,
-                clean_nocase,
                 replacements,
                 dryrun,
                 ignore_append,
@@ -4074,17 +4089,13 @@ def cinderellasort(
                             delfile(root, filename, dryrun)
                             delete_candidate = True
                             break
-                        if has_trash_nocase and matchstring(lower_name, trash_nocase):
-                            delfile(root, filename, dryrun)
-                            delete_candidate = True
-                            break
                 if delete_candidate:
                     continue
                 file_path = Path(os.path.join(root, filename))
                 # Get directory name and file count for this file
                 dirname = os.path.basename(root) if use_directory_name else None
                 dir_count = dir_file_counts.get(root, 0) if use_directory_name else None
-                handlefile(file_path, root, targetdir, ftype_sort, clean, clean_nocase, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name, dir_count, dirname, skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup)
+                handlefile(file_path, root, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name, dir_count, dirname, skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup)
                 processed_files += 1
         log_message(f"Processed {processed_files} files in {sourcedir} and subdirectories")
         
@@ -4106,7 +4117,7 @@ def cinderellasort(
                 print(f'   Scanning subdir: {subdir}, files: {files}')
                 #TODO replace with handlefile()
                 for file in files:
-                    if matchstring(file.casefold(), ignore_files):
+                    if matchstring(file, ignore_files):
                         continue
                     # print('# remove unwanted filetypes')
                     for ftype in ftype_delete.split(','):
@@ -4118,19 +4129,16 @@ def cinderellasort(
                     for ftype in ftype_sort.split(','):
                         if matchstring(file, trash) and file.casefold().endswith(ftype.strip()):
                             delfile(subdir, file, dryrun)
-                        if matchstring(file.casefold(), trash_nocase) and file.casefold().endswith(ftype.strip()):
-                            # print('del: ' + file)
-                            delfile(subdir, file, dryrun)
 
 #                if len(files) == 1:
 #                    # add configure option
 #                    # TEST what if MULTIPLE files in -subdirs-
 #                    for file in files:
-#                        nfile = cleanfilename(file, clean, clean_nocase, replacements, subdir)
+#                        nfile = cleanfilename(file, clean, replacements, subdir)
 #                        movefile(subdir, file, targetdir + bowldir(nfile, config_object), nfile, filemode, overwrite=overwrite, dryrun=dryrun)
 #                elif len(files) > 1:
 #                    for file in files:
-#                        nfile = cleanfilename(file, clean, clean_nocase, replacements)
+#                        nfile = cleanfilename(file, clean, replacements)
 #                        movefile(subdir, file, targetdir + bowldir(nfile, config_object), nfile, filemode, overwrite=overwrite, dryrun=dryrun)
         else:
             print(' #  No valid sort found!') 
@@ -4142,7 +4150,6 @@ def cinderellasort(
             config_object,
             anonymize_config,
             clean,
-            clean_nocase,
             replacements,
             recursive,
             dryrun,
@@ -4164,7 +4171,7 @@ def cinderellasort(
     ):
         print("\n## Inbox eval rescan:")
         process_inbox_eval(
-            sourcedir, targetdir, clean, clean_nocase, config_object,
+            sourcedir, targetdir, clean, config_object,
             filemode, replacements, dryrun, overwrite, ftype_sort,
             ignore_files=ignore_files, include_asserted=False,
         )

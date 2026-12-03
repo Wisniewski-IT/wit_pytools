@@ -25,8 +25,8 @@ One INI file per project. Keys and bowl names are case-preserving.
 - `sourcedir`, `targetdir` — paths; separators are normalized.
 - `ftype_sort` — extensions to sort, e.g. `.pdf,.msg`.
 - `ftype_delete` — extensions deleted inside valid sort directories.
-- `clean` / `clean_nocase` — strings removed from filenames (case-sensitive / case-insensitive).
-- `trash` / `trash_nocase` — files whose names contain these strings are deleted.
+- `clean` — strings removed from filenames (case-insensitive; `!` prefix = case-sensitive).
+- `trash` — files whose names contain these strings are deleted.
 - `filemode` — `win` (default) or `nc`.
 
 ### `[SETTINGS]`
@@ -89,7 +89,7 @@ In `nc` mode the sections `BOWLS`, `BOWLS_EMAIL`, `BOWLS_DOCPREP`, `BOWLS_ANONYM
 3. `prepsort`: create bowl directories for `BOWLS`, `BOWLS_EMAIL`, `BOWLS_GEN_IMG`.
 4. Single mode: `handlefile` for the given file. All-files mode:
    - first pass: delete `ftype_delete` files in directories that contain sortable files;
-   - second pass: delete `trash`/`trash_nocase` matches, then `handlefile` for every remaining file;
+   - second pass: delete `trash` matches, then `handlefile` for every remaining file;
    - legacy pass over subdirectories (to be replaced by `handlefile`).
 5. `process_pending_anonymization`: anonymize bowl-matched source files and
    remove orphaned `_anon.*` outputs.
@@ -398,7 +398,7 @@ Bowl matching (return `'/<bowl>'` or `''`):
 
 Filenames:
 
-- `cleanfilename(file, clean, clean_nocase, replacements, subdir='', convert_numbers=True)` — apply clean lists, replacements, sanitizing, Arabic numeral conversion.
+- `cleanfilename(file, clean, replacements, subdir='', convert_numbers=True)` — apply clean lists, replacements, sanitizing, Arabic numeral conversion.
 - `matchstring(file, matchtable)` — comma-list containment test.
 - `isvalidsort(sourcedir, ftype_sort)` — directory contains sortable files.
 
