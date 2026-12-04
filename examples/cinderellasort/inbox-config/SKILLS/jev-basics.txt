@@ -1,0 +1,10 @@
+# JEV definition rules
+Every recommendation that proposes new or changed definitions MUST follow these rules. Definitions are evaluated by JEV: each INI section becomes one "choice" question, the section's keys are the only allowed answers, and the chosen key is written verbatim into frontmatter and tags.
+
+2. Value shape: `KEY,Human-readable name: definition text` — repeat the key so the model can map the description back to the key.
+3. Self-contained: the value text is the ONLY evidence the model sees for that option. Name document types, senders, topics, identifiers verbatim — nothing outside this text exists.
+4. Mutually exclusive: the model returns exactly one key. State scope boundaries inside each definition; overlapping options cause unstable assignments.
+5. Explicit exclusions: there is no negation syntax — write "does NOT include …" for neighboring categories directly into the text.
+6. Escape hatch: every section should offer a fallback option (`99_Unclassified` or `other`) — answers below the confidence threshold fall back to it.
+7. Shared policy — tie-break order, "prefer the fallback over a guess" — belongs in the `[INSTRUCTIONS]` section (`domain = …`), not repeated in every value.
+8. Concise: the complete criteria map is sent with every document. Keyword lists are fine, but keep terms relevant and drop filler.

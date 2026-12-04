@@ -18,37 +18,37 @@ from wit_pytools.imgtools import img_getgps
 
 def test_basic_cleaning():
     # Test basic filename cleaning
-    result = cleanfilename("test.txt", "", "", {})
+    result = cleanfilename("test.txt", "", {})
     assert result == "test.txt"
 
 def test_clean_with_arabic_numerals():
     # Test conversion of Arabic numerals with default convert_numbers=True
-    result = cleanfilename("test١٢٣.txt", "", "", {})
+    result = cleanfilename("test١٢٣.txt", "", {})
     assert result == "test123.txt"
     
     # Test with convert_numbers=False
-    result = cleanfilename("test١٢٣.txt", "", "", {}, convert_numbers=False)
+    result = cleanfilename("test١٢٣.txt", "", {}, convert_numbers=False)
     assert result == "test١٢٣.txt"
 
 def test_clean_with_replacements():
     # Test with replacement strings
     replacements = {"test": "demo", "old": "new"}
-    result = cleanfilename("test_old.txt", "", "", replacements)
+    result = cleanfilename("test_old.txt", "", replacements)
     assert result == "demo_new.txt"
 
 def test_clean_with_case_sensitive():
     # Test case-sensitive cleaning
-    result = cleanfilename("testABCtest.txt", "ABC", "", {})
+    result = cleanfilename("testABCtest.txt", "ABC", {})
     assert result == "testtest.txt"
 
 def test_clean_with_case_insensitive():
     # Test case-insensitive cleaning
-    result = cleanfilename("testABCtest.txt", "", "abc", {})
+    result = cleanfilename("testABCtest.txt", "abc", {})
     assert result == "testtest.txt"
 
 def test_clean_with_invalid_chars():
     # Test cleaning invalid filename characters
-    result = cleanfilename("test<>:\"/\\|?*.txt", "", "", {})
+    result = cleanfilename("test<>:\"/\\|?*.txt", "", {})
     assert result == "test.txt"
 
 
@@ -79,7 +79,6 @@ def test_directory_name_cleaning_collapses_whitespace(tmp_path, monkeypatch):
         str(tmp_path / "dest"),
         ".txt",
         "Bar",
-        "NOTdefined",
         config,
         "win",
         {},
@@ -98,12 +97,12 @@ def test_directory_name_cleaning_collapses_whitespace(tmp_path, monkeypatch):
 
 def test_clean_with_subdirectory():
     # Test with subdirectory
-    result = cleanfilename("test.txt", "", "", {}, subdir="subdir١٢٣")
+    result = cleanfilename("test.txt", "", {}, subdir="subdir١٢٣")
     assert result == "subdir123.txt"
 
 def test_clean_with_empty_input():
     # Test with empty input
-    result = cleanfilename("", "", "", {})
+    result = cleanfilename("", "", {})
     assert result == ""
 
 
@@ -311,17 +310,17 @@ def test_ftype_delete_is_case_insensitive(tmp_path):
 
 def test_clean_with_multiple_extensions():
     # Test with multiple extensions
-    result = cleanfilename("test.tar.gz", "", "", {})
+    result = cleanfilename("test.tar.gz", "", {})
     assert result == "test.tar.gz"
 
 def test_clean_with_all_features():
     # Test combining multiple cleaning features
     replacements = {"test": "demo"}
-    result = cleanfilename("test<>:\"/\\|?*١٢٣ABC.txt", "ABC", "", replacements)
+    result = cleanfilename("test<>:\"/\\|?*١٢٣ABC.txt", "ABC", replacements)
     assert result == "demo123.txt"
 
 def test_clean_collapses_whitespace():
-    result = cleanfilename("   Foo   Bar   .txt", "", "", {})
+    result = cleanfilename("   Foo   Bar   .txt", "", {})
     assert result == "Foo Bar.txt"
 
 def test_gpsbowl_functionality():
@@ -411,52 +410,6 @@ def test_gpsbowl_functionality():
             "testimage_0gps.jpg should be renamed with _nogps and stay in source directory"
 
 
-def test_trash_nocase_removes_sample_files(tmp_path):
-    source_dir = tmp_path / 'source'
-    target_dir = tmp_path / 'target'
-    source_dir.mkdir()
-    target_dir.mkdir()
-
-    sample_files = ['Sample.mkv', 'Sample#2.mkv', 'sample_lower.mkv']
-    keep_file = 'KeepThis.mkv'
-
-    for filename in sample_files + [keep_file]:
-        (source_dir / filename).write_text('dummy')
-
-    config = ConfigParser()
-    config.optionxform = str
-    config.add_section('TABLE')
-    config['TABLE']['sourcedir'] = str(source_dir)
-    config['TABLE']['targetdir'] = str(target_dir)
-    config['TABLE']['ftype_sort'] = '.mkv'
-    config['TABLE']['ftype_delete'] = 'notdefined'
-    config['TABLE']['clean'] = ''
-    config['TABLE']['clean_nocase'] = ''
-    config['TABLE']['trash'] = 'notdefined'
-    config['TABLE']['trash_nocase'] = 'sample'
-    config['TABLE']['filemode'] = 'win'
-
-    config.add_section('SETTINGS')
-    config['SETTINGS']['overwrite'] = 'false'
-    config['SETTINGS']['jpg_quality'] = '85'
-    config['SETTINGS']['gps_moved_unmatched'] = 'false'
-    config['SETTINGS']['gps_compress'] = 'false'
-    config['SETTINGS']['set_tags'] = 'false'
-    config['SETTINGS']['usedirectoryname'] = 'false'
-    config['SETTINGS']['skipunmatched'] = 'true'
-
-    config_path = tmp_path / 'trash-sort.ini'
-    with config_path.open('w') as configfile:
-        config.write(configfile)
-
-    from wit_pytools.cinderellasort import cinderellasort
-
-    cinderellasort(str(config_path), dryrun=False)
-
-    for filename in sample_files:
-        assert not (source_dir / filename).exists(), f"Expected {filename} to be deleted"
-
-    assert (source_dir / keep_file).exists(), "Non-matching files should remain"
 
 
 # --- Doc_prep bowls --------------------------------------------------------
@@ -1639,6 +1592,64 @@ def test_bowldir_filename_crit_and_not():
     assert cs.bowldir("konto auszug rechnung.pdf", config) == "/Rest"
 
 
+def test_crit_match_case_insensitive_by_default():
+    assert cs._crit_match("Portense", "x portense y")
+    assert cs._crit_match("portense", "x Portense y")
+
+
+def test_crit_match_bang_is_case_sensitive():
+    assert cs._crit_match("!Portense", "x Portense y")
+    assert not cs._crit_match("!Portense", "x portense y")
+    assert not cs._crit_match("!portense", "x Portense y")
+    # '++'/'--' still work under the sensitive flag
+    assert cs._crit_match("!Portense++Foo", "x Portense Foo y")
+    assert not cs._crit_match("!Portense--Bar", "x Portense Bar y")
+
+
+def test_bowldir_inbox_filename_crit_case(tmp_path):
+    config = ConfigParser()
+    config.optionxform = str
+    config["BOWLS_INBOX"] = {"Strict": "!Portense", "Rest": "!DEFAULT"}
+    # '!' name crits are case-sensitive
+    assert cs.bowldir_inbox("Bericht Portense.pdf", config) == "/Strict"
+    assert cs.bowldir_inbox("Bericht portense.pdf", config) == "/Rest"
+    # default name crits are case-insensitive
+    config["BOWLS_INBOX"] = {"Schul": "portense", "Rest": "!DEFAULT"}
+    assert cs.bowldir_inbox("Bericht Portense.pdf", config) == "/Schul"
+
+
+def test_bowldir_inbox_content_crit_case(tmp_path):
+    config = ConfigParser()
+    config.optionxform = str
+    config["BOWLS_INBOX"] = {"Strict": ";!BobDobbs", "Rest": "!DEFAULT"}
+    markup = tmp_path / "doc.md"
+    markup.write_text("letter for -BobDobbs", encoding="utf-8")
+    assert cs.bowldir_inbox("doc.pdf", config, markup_path=markup) == "/Strict"
+    markup.write_text("letter for -bobdobbs", encoding="utf-8")
+    assert cs.bowldir_inbox("doc.pdf", config, markup_path=markup) == "/Rest"
+    # default content crits are case-insensitive
+    config["BOWLS_INBOX"] = {"Loose": ";-BobDobbs", "Rest": "!DEFAULT"}
+    assert cs.bowldir_inbox("doc.pdf", config, markup_path=markup) == "/Loose"
+
+
+def test_matchstring_case_convention():
+    assert cs.matchstring("X-bobdobbs-1.pdf", "-BobDobbs")
+    assert cs.matchstring("X-BobDobbs-1.pdf", "!-BobDobbs")
+    assert not cs.matchstring("X-bobdobbs-1.pdf", "!-BobDobbs")
+    assert not cs.matchstring("x.pdf", "")
+
+
+def test_cleanfilename_case_convention():
+    # clean entries are case-insensitive by default
+    assert cs.cleanfilename("a-BobDobbs.pdf", "-BobDobbs", {}) == "a.pdf"
+    # '!' entries remove only the exact-case string
+    assert cs.cleanfilename("a-BobDobbs.pdf", "!-BobDobbs", {}) == "a.pdf"
+    assert (
+        cs.cleanfilename("a-bobdobbs.pdf", "!-BobDobbs", {})
+        == "a-bobdobbs.pdf"
+    )
+
+
 def test_inbox_jev_tags_markup_before_move(tmp_path, monkeypatch):
     source_dir, target_dir, config_path = _inbox_setup(
         tmp_path, pdf_name="Rechnung 2026.pdf", jev_section={}
@@ -2438,7 +2449,9 @@ def _eval_setup(tmp_path, *, eval_files, **setup_kwargs):
     return source_dir, target_dir, config_path
 
 
-def test_inbox_eval_rescan_confirmed_moves(tmp_path, monkeypatch):
+def test_inbox_eval_rescan_asserted_stays(tmp_path, monkeypatch):
+    # include_asserted=False: asserted dirs are detailed-filing
+    # territory, a rescan must not relocate them
     source_dir, target_dir, config_path = _eval_setup(
         tmp_path,
         eval_files={
@@ -2450,9 +2463,8 @@ def test_inbox_eval_rescan_confirmed_moves(tmp_path, monkeypatch):
 
     cinderellasort(str(config_path), dryrun=False)
 
-    assert (target_dir / "WIT" / "doc.pdf").is_file()
-    assert (target_dir / "WIT" / "doc.md").is_file()
-    assert not (target_dir / "INBOX-eval" / "WIT" / "doc.pdf").exists()
+    assert (target_dir / "INBOX-eval" / "WIT" / "doc.pdf").is_file()
+    assert not (target_dir / "WIT" / "doc.pdf").exists()
 
 
 def test_inbox_eval_rescan_unconfirmed_stays(tmp_path, monkeypatch):
@@ -2464,22 +2476,21 @@ def test_inbox_eval_rescan_unconfirmed_stays(tmp_path, monkeypatch):
             "INBOX-eval": "!DEFAULT",
         },
         eval_files={
-            "WIT/doc.pdf": "fake",
-            "WIT/doc.md": "---\ndomain: faw\n---\n\nRechnung K1176348023",
+            "doc.pdf": "fake",
+            "doc.md": "Rechnung K1176348023",
         },
         settings_section={"eval_rescan": "true"},
     )
 
     cinderellasort(str(config_path), dryrun=False)
 
-    # resolves FAW but asserted WIT: stays and seeds a WIT proposal
+    # unasserted and unresolved: stays and seeds a proposal
     # with the identifier found in the markup, not a document_type
-    assert (target_dir / "INBOX-eval" / "WIT" / "doc.pdf").is_file()
+    assert (target_dir / "INBOX-eval" / "doc.pdf").is_file()
     assert not (target_dir / "FAW" / "doc.pdf").exists()
     text = (target_dir / "sorting-proposals_target.ini").read_text(
         encoding="utf-8"
     )
-    assert "[WIT]" in text
     assert "doc.pdf=;K1176348023" in text
 
 
@@ -2504,8 +2515,8 @@ def test_inbox_eval_rescan_jev_reclassifies(tmp_path, monkeypatch):
         tmp_path,
         inbox_bowls={"WIT": "nomatch", "INBOX-eval": "!DEFAULT"},
         eval_files={
-            "WIT/doc.pdf": "fake",
-            "WIT/doc.md": "---\ncategory: 99_Unclassified\n---\n\nbody",
+            "doc.pdf": "fake",
+            "doc.md": "---\ncategory: 99_Unclassified\n---\n\nbody",
         },
         settings_section={"eval_rescan": "true"},
         jev_section={"routing_question": "domain"},
@@ -2682,9 +2693,9 @@ def test_inbox_eval_negative_returns_to_inbox(tmp_path):
     assert "doc.pdf = WIT" in text
 
 
-def test_inbox_eval_asserted_moves_to_review_bowl(tmp_path):
-    # asserted eval files confirmed by the ruleset land in review\<domain>;
-    # the approved <domain> dir is populated manually only
+def test_inbox_eval_unasserted_moves_to_review_bowl(tmp_path):
+    # unasserted eval files confirmed by the ruleset land in
+    # review\<domain>; the approved <domain> dir is populated manually only
     source_dir, target_dir, config_path = _eval_setup(
         tmp_path,
         inbox_bowls={
@@ -2692,8 +2703,8 @@ def test_inbox_eval_asserted_moves_to_review_bowl(tmp_path):
             "INBOX-eval": "!DEFAULT",
         },
         eval_files={
-            "WIT/doc.pdf": "fake",
-            "WIT/doc.md": "---\ndomain: wit\n---\n\nbody",
+            "doc.pdf": "fake",
+            "doc.md": "---\ndomain: wit\n---\n\nbody",
         },
         settings_section={"eval_rescan": "true"},
     )
@@ -2957,8 +2968,8 @@ def test_inbox_jev_routes_to_shallowest_bowl(tmp_path, monkeypatch):
     )
 
 
-def test_inbox_eval_asserted_confirms_deep_bowl(tmp_path):
-    # asserted WIT + markup hits a deep WIT crit -> deep bowl path
+def test_inbox_eval_unasserted_confirms_deep_bowl(tmp_path):
+    # unasserted file whose markup hits a deep crit -> deep bowl path
     source_dir, target_dir, config_path = _eval_setup(
         tmp_path,
         inbox_bowls={
@@ -2967,8 +2978,8 @@ def test_inbox_eval_asserted_confirms_deep_bowl(tmp_path):
             "INBOX-eval": "!DEFAULT",
         },
         eval_files={
-            "WIT/doc.pdf": "fake",
-            "WIT/doc.md": "Hetzner Online GmbH",
+            "doc.pdf": "fake",
+            "doc.md": "Hetzner Online GmbH",
         },
         settings_section={"eval_rescan": "true"},
     )

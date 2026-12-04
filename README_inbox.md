@@ -8,10 +8,11 @@ states — a file's location says where it is in the flow.
 ```text
 P:\INBOX                        new — unprocessed intake (drop files here)
 P:\INBOX-sort\
-  INBOX-sort\<domain>\              domain-sorted — JEV or deterministic,
+  +presort\<domain>\            domain-sorted — JEV or deterministic,
                                 pending your filing
-  INBOX-presort\                   needs a human decision
-    <domain>\                   you say: "belongs to this domain"
+  +domainsort\                  needs a human decision (eval queue)
+    <domain>\                   you say: "belongs to this domain" —
+                                asserted, detailed-filing input
     <domain>-negative\          you say: "does NOT belong to this domain"
   <domain>\<detail dirs>\       decided — deterministic detail hits
                                 land here directly; the rest via you
@@ -22,50 +23,77 @@ Domains: `FAW` (private), `VIM` (music school), `WIT` (company).
 
 Deterministic crits are decisions: a hit goes straight into
 `<domain>[\<detail>]` — nothing to review. JEV is probabilistic: it
-lands in `INBOX-sort\<domain>` and waits for you to file it into the matching
-detail directory (e.g. `INBOX-sort\WIT\rechnung.pdf` →
+lands in `+presort\<domain>` and waits for you to file it into the
+matching detail directory (e.g. `+presort\WIT\rechnung.pdf` →
 `WIT\Buchhaltung\rechnungen-in\`).
 
 ## What a run does
 
-Run `inbox.bat` (add `--dryrun` to preview without moving).
+Run `inbox.bat` (add `--dryrun` to preview without moving) — or the
+app's Run button, which performs the same sequence.
 
 0. **Preflight** — diffs the live `H:\<domain>` tree against its
    structure snapshot: removed/renamed dirs **stop the run** (handle +
    update the snapshot first); new dirs are mirrored into
-   `INBOX-sort\<domain>\` so filing targets exist.
+   `+presort\<domain>\` so filing targets exist.
 1. **Deterministic match** — filename and existing-markup criteria
    (deep detail bowls first). A hit moves the file straight to
    `<domain>[\<detail>]` — decided, no review, no API cost.
 2. **Markup** — remaining documents get a `.md` next to the source
    (DOCPREP conversion) so content can be evaluated.
 3. **JEV classification** — the markup is classified; the `domain`
-   answer routes the file to the `INBOX-sort\<domain>` staging bowl.
-4. **Eval queue** — anything still unresolved lands in `INBOX-presort`.
-5. **Eval rescan** — `INBOX-presort` is re-checked every run: asserted
-   files move to the resolved bowl (deterministic → `<domain>\<detail>`,
-   JEV → `INBOX-sort\<domain>`) when the ruleset confirms them, rejected
-   files return to `P:\INBOX` and can never match that domain again.
-6. **Proposals** — unresolved files are listed in
+   answer routes the file to the `+presort\<domain>` staging bowl.
+4. **Eval queue** — anything still unresolved lands in `+domainsort`.
+5. **Eval rescan** — `+domainsort` is re-checked every run: unrouted
+   files are re-evaluated against the current ruleset, rejected files
+   are ledgered and return to `P:\INBOX` (they can never match that
+   domain again). Asserted `<domain>` files are **left untouched** —
+   they are the detailed-filing input, not rescan material.
+6. **Detail sort** — each `inbox-<domain>.ini` scans its asserted lane
+   (`sourcedir = +domainsort\<domain>`) and files matches into
+   `<domain>\<detail>` per its `[BOWLS_INBOX]` crits. The app runs this
+   stage on its own via "Apply Rules".
+7. **Proposals** — unresolved files are listed in
    `INBOX-sort\sorting-proposals_INBOX-sort.ini` with suggested criteria.
 
 ## What you do
 
-1. **File from `INBOX-sort\<domain>`** — domain-sorted, pending you:
+1. **File from `+presort\<domain>`** — domain-sorted, pending you:
    - correct domain → move into the detail dir
      (`WIT\Buchhaltung\...`) — that's accepting it
-   - leave it → stays in `INBOX-sort\` until a rule change moves it again
-   - wrong domain → move to `INBOX-presort\<domain>-negative`
-   - wrong domain, right one known → move to `INBOX-presort\<domain>`
-2. **Triage `INBOX-presort`** — couldn't be routed:
-   - you know the domain → move to `INBOX-presort\<domain>`; the rescan
-     evaluates it against the ruleset every run and moves it to
-     `INBOX-sort\<domain>` once confirmed — plus it feeds the proposals
-3. **Merge proposals** — copy useful criteria from
+   - leave it → stays in `+presort\` until you file it
+   - wrong domain → move to `+domainsort\<domain>-negative`
+   - wrong domain, right one known → move to `+domainsort\<domain>`
+2. **Triage `+domainsort`** — couldn't be routed:
+   - you know the domain → move to `+domainsort\<domain>`; it sits in
+     the asserted lane as the detailed-filing input — "Apply Rules"
+     (or the next run's detail sort) files it per `inbox-<domain>.ini`,
+     and it feeds the proposals
+3. **Detailed filing** — files asserted into `+domainsort\<domain>` wait
+   for their detail dir: add/adjust a `[BOWLS_INBOX]` line in
+   `inbox-<domain>.ini` and run "Apply Rules" (detail sort), or move
+   the file by hand.
+4. **Merge proposals** — copy useful criteria from
    `sorting-proposals_INBOX-sort.ini` into `inbox.ini`
-   (`[BOWLS_INBOX]`) and/or `jev-domains.ini` (`[DOMAIN]`), manually.
-4. **Re-run** — repeat until `INBOX-sort\` and `INBOX-presort\` only hold
+   (`[BOWLS_INBOX]`) and/or `jev.ini` (`[DOMAIN]`), manually.
+5. **Re-run** — repeat until `+presort\` and `+domainsort\` only hold
    true rejects.
+
+## Matching criteria
+
+`[BOWLS_INBOX]` lines: `relpath = name-terms;content-terms` — left of
+`;` matches the cleaned filename, right of `;` matches the `.md`
+markup; commas separate alternatives.
+
+- Case-**insensitive** by default; prefix a term with `!` for
+  case-**sensitive** matching (`=portense` hits `Portense`,
+  `=!-BobDobbs` hits only `-BobDobbs`). Applies to bowl crits, `trash`,
+  `ignore_files`/`ignore_dirs` and `clean`; the `*_nocase` variants are
+  unchanged.
+- `++` inside a term ANDs substrings, `--` forbids a group;
+  `!DEFAULT`/`!MALFORMED` are bowl markers, not crits.
+- Orphan `.md` files (source removed via `remove_source`) sort as
+  their own document when `.md` is in `ftype_sort`.
 
 ## The files that keep state
 
@@ -74,13 +102,17 @@ Run `inbox.bat` (add `--dryrun` to preview without moving).
 | `INBOX-sort\sorting-proposals_INBOX-sort.ini` | suggested domain + identifier crits per unresolved file |
 | `INBOX-sort\inbox-negatives_INBOX-sort.ini` | recorded rejections (`file = domain`) |
 | `inbox.ini` | config: bowls, deterministic crits, settings |
-| `jev-domains.ini` | JEV `domain` question (routing ruleset) |
+| `inbox-<domain>.ini` | detail sort: `sourcedir = +domainsort\<domain>` + detail bowls |
+| `jev.ini` | JEV `domain`/`category` questions (routing ruleset) |
 
 ## Rules of thumb
 
 - `<domain>-negative` is permanent: a file recorded there can never be
   matched to that domain again — it only moves via a different domain.
-- An asserted dir (`INBOX-presort\<domain>`) overrides a stored rejection
+- An asserted dir (`+domainsort\<domain>`) overrides a stored rejection
   for the same file — last human decision wins.
+- Asserted files are rescan-exempt: the rescan never moves them; the
+  detail sort and your hands do.
 - The machine never edits the rulesets; proposals are merged by hand.
+  (The app's ini editor writes the same sections you would in Notepad.)
 - Sidecars (`.md`, `*_pdf2md.json`) always travel with their document.
