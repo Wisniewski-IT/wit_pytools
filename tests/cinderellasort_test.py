@@ -528,15 +528,123 @@ def test_docprep_existing_markup_moves_to_source(tmp_path, monkeypatch):
     assert (source_dir / "Rechnung 2026.pdf").is_file()
 
 
-def test_docprep_max_pages_skips_large_documents(tmp_path, monkeypatch):
+def test_docprep_max_pages_truncates_large_documents(tmp_path, monkeypatch):
     source_dir, target_dir, config_path = _docprep_setup(tmp_path, docprep_section={"max_pages": "1"})
     calls = []
     monkeypatch.setitem(cs.DOCPREP_CONVERTERS, ".pdf", (cs._pdf_page_count, _fake_converter(calls)))
 
     cinderellasort(str(config_path), dryrun=False)
 
-    assert calls == []
-    assert (source_dir / "Rechnung 2026.pdf").is_file()
+    # Only the first max_pages pages are converted and the markup
+    # carries a note that it is incomplete.
+    assert len(calls) == 1
+    assert calls[0]["settings"]["end_page"] == 1
+    assert "stopped after 1 pages due to the limit set by DOCPREP" in (
+        calls[0]["output"].read_text(encoding="utf-8")
+    )
+
+
+def test_bowldir_target_dirs_prefix_match(tmp_path):
+    (tmp_path / "My Directory").mkdir()
+    (tmp_path / "My Directory 188").mkdir()
+    (tmp_path / "Scans [new]").mkdir()
+
+    # key truncation at digits/brackets + separator-insensitive prefix
+    assert cs.bowldir_target_dirs(
+        "my directory_filename continued.pdf", tmp_path
+    ) == "/My Directory"
+    assert cs.bowldir_target_dirs(
+        "scans_invoice.pdf", tmp_path
+    ) == "/Scans [new]"
+    # a digit/bracket qualifier on the filename still matches the key
+    assert cs.bowldir_target_dirs(
+        "My Directory 188 report.pdf", tmp_path
+    ) == "/My Directory"
+    # no separator boundary -> no match
+    assert cs.bowldir_target_dirs(
+        "my directoryx_file.pdf", tmp_path
+    ) == ""
+    assert cs.bowldir_target_dirs("unrelated.pdf", tmp_path) == ""
+
+
+def test_targetdir_prefix_beats_default_bowl(tmp_path, monkeypatch):
+    target_dir = tmp_path / "target"
+    (target_dir / "My Directory").mkdir(parents=True)
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    file_path = source_dir / "my directory_filename continued.txt"
+    file_path.write_text("data")
+
+    config = ConfigParser()
+    config.optionxform = str
+    config.add_section("BOWLS")
+    config.set("BOWLS", "Elsewhere", "!DEFAULT")
+
+    captured = {}
+
+    def fake_movefile(sourcedir, file, destdir, nfile, filemode, overwrite=False, dryrun=False):
+        captured["destdir"] = destdir
+
+    monkeypatch.setattr("wit_pytools.cinderellasort.movefile", fake_movefile)
+
+    handlefile(
+        file_path,
+        str(source_dir),
+        str(target_dir),
+        ".txt",
+        "",
+        config,
+        "win",
+        {},
+        dryrun=False,
+        overwrite=False,
+        jpg_quality=85,
+        gps_moved_unmatched=False,
+        gps_compress=False,
+    )
+
+    assert captured["destdir"].endswith("My Directory")
+
+
+def test_bowldir_crit_beats_targetdir_prefix(tmp_path, monkeypatch):
+    target_dir = tmp_path / "target"
+    (target_dir / "My Directory").mkdir(parents=True)
+    (target_dir / "Invoices").mkdir()
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    file_path = source_dir / "my directory invoice 42.txt"
+    file_path.write_text("data")
+
+    config = ConfigParser()
+    config.optionxform = str
+    config.add_section("BOWLS")
+    config.set("BOWLS", "Invoices", "invoice")
+    config.set("BOWLS", "Elsewhere", "!DEFAULT")
+
+    captured = {}
+
+    def fake_movefile(sourcedir, file, destdir, nfile, filemode, overwrite=False, dryrun=False):
+        captured["destdir"] = destdir
+
+    monkeypatch.setattr("wit_pytools.cinderellasort.movefile", fake_movefile)
+
+    handlefile(
+        file_path,
+        str(source_dir),
+        str(target_dir),
+        ".txt",
+        "",
+        config,
+        "win",
+        {},
+        dryrun=False,
+        overwrite=False,
+        jpg_quality=85,
+        gps_moved_unmatched=False,
+        gps_compress=False,
+    )
+
+    assert captured["destdir"].endswith("Invoices")
 
 
 def test_docprep_non_matching_pdf_uses_standard_bowls(tmp_path, monkeypatch):

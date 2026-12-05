@@ -401,12 +401,23 @@ def _crit_match(crit, text):
 
 
 # check if file matches a criteria for an inbox bowl and return the corresponding bowl
-def bowldir_inbox(file, config_object='', markup_path=None):
+def bowldir_inbox(file, config_object='', markup_path=None, exclude_domains=()):
     if not (config_object and len(config_object) > 0 and config_object.has_section("BOWLS_INBOX")):
         return ''
 
     default_bowl = ''
     bowls = list(config_object.items("BOWLS_INBOX"))
+    excluded = {str(d).casefold() for d in exclude_domains}
+    if excluded:
+        # bowls of a human-rejected domain never match — the next
+        # matching domain wins instead of falling back to the default
+        staging = jev_settings(config_object).get('staging') or 'review'
+        bowls = [
+            (bowl, critlist)
+            for bowl, critlist in bowls
+            if '!DEFAULT' in critlist
+            or _inbox_bowl_domain(bowl, staging).casefold() not in excluded
+        ]
 
     # First pass: content search in the markup variant (specific identifiers)
     if markup_path:
@@ -492,6 +503,60 @@ def bowldir(file, config_object='', file_path=None, check_content=False):
     if default_bowl:
         return '/' + default_bowl
     return ''
+
+
+def _dir_key(dirname):
+    """Directory sort key: name up to the first digit or bracket.
+
+    'My Directory 188' -> 'My Directory',
+    'My Directory [asd]' -> 'My Directory'.
+    """
+    match = re.search(r'[\d([{]', dirname)
+    return (dirname[:match.start()] if match else dirname).strip()
+
+
+def _prefix_norm(text):
+    # separators are equivalent for prefix matching
+    return normalize_spaces(
+        text.replace('_', ' ').replace('-', ' ')
+    ).casefold()
+
+
+def _default_bowl(config_object, section='BOWLS'):
+    """Bowl name carrying the !DEFAULT marker, '' when none is set."""
+    if config_object and config_object.has_section(section):
+        for bowl, critlist in config_object.items(section):
+            if '!DEFAULT' in critlist:
+                return bowl
+    return ''
+
+
+def bowldir_target_dirs(file, targetdir):
+    """'/dir' when the filename starts with a top-level targetdir name.
+
+    Directory names compare minus a trailing numeric/bracket qualifier
+    ('My Directory 188' -> 'My Directory'); separators are equivalent
+    ('my_directory x' and 'my directory-x' both match 'My Directory').
+    """
+    target = Path(targetdir)
+    if not target.is_dir():
+        return ''
+    stem = _prefix_norm(Path(str(file)).stem)
+    candidates = sorted(
+        (
+            (_prefix_norm(_dir_key(entry.name)), entry.name)
+            for entry in target.iterdir()
+            if entry.is_dir() and _dir_key(entry.name)
+        ),
+        key=lambda item: (-len(item[0]), item[1]),
+    )
+    for key, dirname in candidates:
+        if stem.startswith(key) and (
+            len(stem) == len(key) or not stem[len(key)].isalnum()
+        ):
+            return '/' + dirname
+    return ''
+
 
 # check if gps tag bowls are configured
 def bowllist_gps_tags(config_object=''):
@@ -1007,6 +1072,7 @@ def _docprep_pdf(source, output_path, settings):
         write_sidecar=write_sidecar,
         overwrite=False,
         mode=settings['mode'],
+        end_page=settings.get('end_page'),
         model=settings['model'],
         language=settings['language'],
         dpi=settings['dpi'],
@@ -2141,13 +2207,21 @@ def handle_docprep(file, sourcedir, targetdir, bowl, clean, config_object, filem
 
     try:
         pages = page_count(source)
-        if pages > settings['max_pages']:
+        truncated = (
+            pages > settings['max_pages']
+            and source.suffix.lower() == '.pdf'
+        )
+        if pages > settings['max_pages'] and not truncated:
             message = f"Doc_prep: skipping {source.name}: {pages} pages exceed max_pages={settings['max_pages']}"
             log_message(message, level="WARNING")
             print(message)
             return False
         conversion_settings = dict(settings)
         conversion_settings['sidecar_path'] = str(sidecar_path)
+        if truncated:
+            # Only the first max_pages pages are converted; a note in
+            # the markup states that it is incomplete.
+            conversion_settings['end_page'] = settings['max_pages']
         if source.suffix.lower() == '.eml':
             conversion_settings['attachments_dir'] = str(
                 source.parent / 'attachments'
@@ -2155,6 +2229,17 @@ def handle_docprep(file, sourcedir, targetdir, bowl, clean, config_object, filem
         if mode:
             conversion_settings['mode'] = mode
         convert(source, output_path, conversion_settings)
+        if truncated:
+            message = (
+                f"stopped after {settings['max_pages']} pages "
+                "due to the limit set by DOCPREP"
+            )
+            with output_path.open('a', encoding='utf-8') as markup:
+                markup.write(f"\n\n> {message}\n")
+            log_message(
+                f"Doc_prep: {source.name}: {message}", level="INFO"
+            )
+            print(f"Doc_prep: {source.name}: {message}")
         message = f"Doc_prep: created {output_path}"
         log_message(message, level="INFO")
         print(message)
@@ -3348,10 +3433,12 @@ def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, rep
     # Deterministic match first: a cleaned-name or existing-markup match
     # decides the bowl without conversion or JEV cost.
     bowl = ''
+    negative_domains = _inbox_negatives.get(nfile, ())
     if match_before_markup:
         bowl = bowldir_inbox(
             nfile, config_object,
             markup_path=markup_path if markup_path.is_file() else None,
+            exclude_domains=negative_domains,
         )
         if bowl.lstrip('/') == (default_bowl or ''):
             bowl = ''
@@ -3426,14 +3513,17 @@ def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, rep
         # The JEV routing answer may name the bowl directly.
         bowl = _inbox_jev_bowl(markup, config_object)
     if not bowl:
-        bowl = bowldir_inbox(nfile, config_object, markup_path=content_src)
+        bowl = bowldir_inbox(
+            nfile, config_object, markup_path=content_src,
+            exclude_domains=negative_domains,
+        )
     if (
         bowl
         and _inbox_bowl_domain(
             bowl.lstrip('/'),
             jev_settings(config_object).get('staging') or 'review',
         )
-        in _inbox_negatives.get(nfile, ())
+        in negative_domains
     ):
         # A human rejected this domain for the file: fall back to eval.
         print(f"  Negative domain excluded: {nfile} -> {bowl.lstrip('/')}")
@@ -3585,8 +3675,11 @@ def process_inbox_eval(
         )
         # Deterministic crits first — same precedence as intake: a
         # certain match skips the JEV call and overrides stale
-        # frontmatter answers.
-        bowl = bowldir_inbox(nfile, config_object, markup_path=content_src)
+        # frontmatter answers. Bowls of rejected domains don't match.
+        bowl = bowldir_inbox(
+            nfile, config_object, markup_path=content_src,
+            exclude_domains=_inbox_negatives.get(nfile, ()),
+        )
         if bowl.lstrip('/') == (default_bowl or ''):
             bowl = ''
         if not bowl:
@@ -3820,6 +3913,13 @@ def handle_pdf(file, sourcedir, targetdir, clean, config_object, filemode, repla
             nfile = normalize_spaces(nfile)
             file_path = file if isinstance(file, Path) else Path(os.path.join(sourcedir, str(file)))
             bowl = bowldir(nfile, config_object, file_path=file_path, check_content=check_content)
+            dir_bowl = bowldir_target_dirs(nfile, targetdir)
+            if dir_bowl and (
+                not bowl or bowl == '/' + _default_bowl(config_object)
+            ):
+                # a matching target directory is more specific than the
+                # catch-all default
+                bowl = dir_bowl
             if not dryrun:
                 movefile(sourcedir, file, targetdir + bowl, nfile, filemode, overwrite=overwrite, dryrun=dryrun)
         except Exception as e:
@@ -3957,6 +4057,13 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, config_object, fil
             nfile = cleanfilename(file.name, clean, replacements)
         
         bowl = bowldir(nfile, config_object, file_path=file, check_content=check_content)
+        dir_bowl = bowldir_target_dirs(nfile, targetdir)
+        if dir_bowl and (
+            not bowl or bowl == '/' + _default_bowl(config_object)
+        ):
+            # a matching target directory is more specific than the
+            # catch-all default
+            bowl = dir_bowl
         # Only move if a bowl was found and it's not empty
         if bowl:
             # Make sure we're not moving to the root target directory
