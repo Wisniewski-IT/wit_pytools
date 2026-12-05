@@ -234,7 +234,7 @@ from mailtools import (
     staging_folder,
     utf7_decode,
 )
-from mailtools.archive import archive_account, delete_sent, message_objects, purge_staging
+from mailtools.archive import archive_account, delete_folder, delete_sent, message_objects, purge_staging
 from mailtools import archive as _archive
 import mailtools
 
@@ -385,6 +385,18 @@ def test_archive_account_drains_sent():
     assert b"Hello body" in sink.objects[key][0]
 
 
+def test_archive_account_drains_configured_folder():
+    acct = {"account": "e@x.de", "host": "h", "slug": "e-x-de", "prefix": "INBOX."}
+    fake = _FakeImap({("INBOX.Reference", 8): _MAIL, ("INBOX.Sent", 5): _MAIL})
+    sink = _FakeSink()
+    captured, failed = archive_account(
+        acct, sink, "pw", imap_client=fake, folder="INBOX.Reference")
+    assert captured == [8] and failed == []
+    key = next(iter(sink.objects))
+    assert "/Reference/" in key
+    assert 'folder: "INBOX.Reference"' in sink.objects[key][0].decode("utf-8")
+
+
 def test_archive_account_put_failure_keeps_uid():
     acct = {"account": "e@x.de", "host": "h", "slug": "e-x-de", "prefix": "INBOX."}
     fake = _FakeImap({("INBOX.Sent", 5): _MAIL})
@@ -399,6 +411,11 @@ def test_delete_and_purge(tmp_path):
     assert delete_sent(acct, [5, 6], "pw", imap_client=fake) == 2
     assert b"5,6" == fake.stored[0][0] and fake.expunged
     assert fake.uid_expunged == b"5,6"
+
+    folder_fake = _FakeImap()
+    assert delete_folder(acct, "INBOX.Reference", [8], "pw", imap_client=folder_fake) == 1
+    assert folder_fake.stored[0][0] == b"8"
+    assert folder_fake.uid_expunged == b"8"
 
     fake2 = _FakeImap()
     assert purge_staging(acct, 30, "pw", imap_client=fake2) == 2
