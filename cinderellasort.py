@@ -121,6 +121,7 @@ def matchstring(file, matchtable=''):
             return True
     return False
 
+
 def _is_ignored_dir(path, root, ignore_dirs):
     """True when path or an ancestor (relative to root) matches ignore_dirs."""
     if not ignore_dirs:
