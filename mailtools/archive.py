@@ -1,4 +1,4 @@
-"""Archive operations: Sent drain into staging objects, delete-after-PUT,
+"""Archive operations: folder drain into staging objects, delete-after-PUT,
 staging purge, and the directory skeleton filesystem consumers need.
 
 Stdlib only. Object-store sink, host paths and the rules csv come from the
@@ -118,18 +118,20 @@ def message_objects(slug: str, box: str, prefix: str, uid: int, raw: bytes,
 
 def archive_account(acct: dict, sink, password: str | None = None,
                     imap_client=None, dry_run: bool = False,
-                    source: str = "mail-archive") -> tuple[list[int], list[int]]:
-    """Drain the account's Sent folder into staging objects via ``sink.put``.
+                    source: str = "mail-archive",
+                    folder: str | None = None) -> tuple[list[int], list[int]]:
+    """Drain one account folder into staging objects via ``sink.put``.
 
     ``sink`` is any object store view exposing
     ``put(key, data, content_type, metadata)`` — e.g. ``wit_pytools.s3``'s
     ``BucketSink``. Returns ``(captured, failed)``: only captured UIDs may be
     deleted by the caller — the staging PUT is the durable write that gates
-    Sent deletion (spec FR-003).
+    deletion (spec FR-003). ``folder`` is an exact IMAP mailbox name and
+    defaults to the account's Sent folder.
     """
     m, owned = _imap.connect(acct["host"], acct["account"], password, imap_client=imap_client)
     slug = acct["slug"]
-    box = _imap.sent_folder(acct["prefix"])
+    box = folder or _imap.sent_folder(acct["prefix"])
     captured, failed = [], []
     try:
         if _imap.examine(m, box) is None:
@@ -157,8 +159,8 @@ def archive_account(acct: dict, sink, password: str | None = None,
                     log.info("%s: PUT %s", acct["account"], obj["key"])
             except Exception as error:
                 log.warning(
-                    "%s: keeping Sent uid %s after staging failure (%s)",
-                    acct["account"], uid, type(error).__name__)
+                    "%s: keeping %s uid %s after staging failure (%s)",
+                    acct["account"], box, uid, type(error).__name__)
                 failed.append(uid)
                 continue
             captured.append(uid)
@@ -170,32 +172,38 @@ def archive_account(acct: dict, sink, password: str | None = None,
     return captured, failed
 
 
-def delete_sent(acct: dict, uids: list[int], password: str, imap_client=None,
-                dry_run: bool = False) -> int:
-    """Delete only captured Sent UIDs after all their objects were PUT."""
+def delete_folder(acct: dict, box: str, uids: list[int], password: str,
+                  imap_client=None, dry_run: bool = False) -> int:
+    """Delete only captured UIDs in ``box`` after all their objects were PUT."""
     if not uids:
         return 0
-    box = _imap.sent_folder(acct["prefix"])
     m, owned = _imap.connect(acct["host"], acct["account"], password, imap_client=imap_client)
     try:
         quoted = f'"{box}"' if " " in box else box
         typ, _ = m.select(quoted)
         if typ != "OK":
-            log.warning("%s: no Sent folder %s", acct["account"], box)
+            log.warning("%s: no folder %s", acct["account"], box)
             return 0
         if not dry_run:
             uid_set = b",".join(str(u).encode() for u in uids)
             typ, _ = m.uid("store", uid_set, "+FLAGS.SILENT", "(\\Deleted)")
             if typ != "OK":
-                raise RuntimeError(f"{acct['account']}: could not mark captured Sent UIDs deleted")
+                raise RuntimeError(f"{acct['account']}: could not mark captured UIDs deleted in {box}")
             typ, _ = m.uid("expunge", uid_set)
             if typ != "OK":
-                raise RuntimeError(f"{acct['account']}: UID EXPUNGE failed for captured Sent UIDs")
+                raise RuntimeError(f"{acct['account']}: UID EXPUNGE failed for captured UIDs in {box}")
     finally:
         if owned:
             m.logout()
     log.info("%s: deleted %d captured message(s) from %s%s", acct["account"], len(uids), box, " [dry-run]" if dry_run else "")
     return len(uids)
+
+
+def delete_sent(acct: dict, uids: list[int], password: str, imap_client=None,
+                dry_run: bool = False) -> int:
+    """Delete only captured Sent UIDs after all their objects were PUT."""
+    return delete_folder(
+        acct, _imap.sent_folder(acct["prefix"]), uids, password, imap_client, dry_run)
 
 
 def purge_staging(acct: dict, days: int, password: str, imap_client=None,
