@@ -119,8 +119,13 @@ Notes:
   crits or a manual move.
 - Matching is case-insensitive by default; a `!`-prefixed crit is
   case-sensitive.
-- Negative entries block the domain permanently per file; a later
-  positive assertion in `+domainsort\<domain>` wins.
+- Negative entries block the domain permanently per file — its bowls
+  are skipped during crit matching and a JEV answer naming it is
+  vetoed, but a different matching domain still routes the file; a
+  later positive assertion in `+domainsort\<domain>` wins.
+- Eval rescan order: deterministic crits first (a certain match skips
+  the re-classification call and overrides stale `domain:` frontmatter),
+  the JEV answer as fallback.
 - Proposals suggest the asserted/JEV domain + identifier crits
   (account/customer/invoice numbers found in the markup), not document
   types.
