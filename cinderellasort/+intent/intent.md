@@ -27,6 +27,7 @@ One INI file per project. Keys and bowl names are case-preserving.
 - `ftype_delete` — extensions deleted inside valid sort directories.
 - `clean` — strings removed from filenames (case-insensitive; `!` prefix = case-sensitive).
 - `trash` — files whose names contain these strings are deleted.
+- `ignore_files`, `ignore_dirs` — comma lists of substrings (case-insensitive; `!` prefix = case-sensitive): matching files are skipped entirely, matching directory names are pruned from the walk.
 - `filemode` — `win` (default) or `nc`.
 
 ### `[SETTINGS]`
@@ -102,16 +103,25 @@ In `nc` mode the sections `BOWLS`, `BOWLS_EMAIL`, `BOWLS_DOCPREP`, `BOWLS_ANONYM
 2. **Inbox**: `[BOWLS_INBOX]` configured → `handle_inbox` handles every sortable file (see "Inbox bowls" below; presort extension: `intent-presort.md`).
 3. **Doc_prep**: extension has a registered converter and the cleaned filename matches a `[BOWLS_DOCPREP]` criterion → `handle_docprep`.
 4. **GEN_IMG**: `<slug>_prompt.txt` matching a `[BOWLS_GEN_IMG]` criterion → `handle_gen_img`.
-5. `.pdf` → `handle_pdf` (uses `[BOWLS]`, optional content check).
+5. `.pdf` → `handle_pdf` (uses `[BOWLS]`, optional content check, `bowldir_target_dirs` fallback).
 6. `[BOWLS_EMAIL]` configured → `handle_emails`.
 7. `[BOWLS_GPS_TAGS]` configured and `set_tags=true` → `handle_gps_tags` (does not stop processing).
 8. `[BOWLS_GPS]` configured → `handle_gps`; files without GPS data are renamed `*_nogps`.
-9. `[BOWLS]` → `bowldir`; unmatched files are skipped (`skipunmatched`) or moved to `targetdir`.
+9. `[BOWLS]` → `bowldir`, then `bowldir_target_dirs`; unmatched files are skipped (`skipunmatched`) or moved to `targetdir`.
 10. **Anonymize**: file still in `sourcedir` and the cleaned filename matches a `[BOWLS_ANONYMIZE]` criterion → marked for the post-run anonymization pass (`process_pending_anonymization`).
 
 Decision: anonymize bowls run last. A file moved by any earlier bowl type is
 gone from `sourcedir` and is never anonymized — which bowl wins is decided
 by this fixed order and is intended behavior.
+
+Decision: explicit `[BOWLS]` crits win over the directory-prefix fallback.
+`bowldir_target_dirs` resolves a file into an existing top-level `targetdir`
+directory when the cleaned filename starts with that directory's name minus a
+trailing numeric/bracket qualifier (`My Directory 188` → `My Directory`,
+`Scans [new]` → `Scans`); separators `_`/`-`/space are equivalent and a
+boundary check rejects `my directoryx…`. Only files without a crit match or
+headed for the `!DEFAULT` bowl take the prefix path; the longest directory
+key wins.
 
 Decision: single mode is scoped to the one file. Directory-mapping prep only
 covers the file's ancestor chain, `_sync_docprep_deletes` and the
@@ -139,7 +149,7 @@ mode=vision            ; vision | text   (pdf_to_markdown mode)
 model=                 ; empty: OPENROUTER_PDF_MODEL, then OPENROUTER_MODEL
 language=de            ; en | de: markers and illegibility token
 dpi=150
-max_pages=50           ; larger documents are skipped
+max_pages=50           ; PDFs above the limit convert only their first max_pages pages
 retry_times=3
 continue_on_error=false
 sidecar=true           ; keep <stem>_pdf2md.json beside the original
@@ -150,7 +160,7 @@ sync-deletes=false     ; remove Markdown/sidecars without a registered source do
 
 1. Clean the filename as for every bowl; the Markdown gets the cleaned stem.
 2. Output path is always the source file's path with the `.md` suffix — the source file's relative path is **not** mirrored below `targetdir` for output.
-3. Page count above `max_pages` → warning, file stays in the source directory.
+3. Page count above `max_pages` → for PDFs only the first `max_pages` pages are converted (`end_page`); the markup gets a trailing `> stopped after N pages due to the limit set by DOCPREP` note so it is visibly an excerpt. Converters without a page range still skip the file with a warning.
 4. An existing `.md` beside the source skips conversion, no API cost. A `.md` found below `targetdir` (leftover from older versions) is moved beside the source instead.
 5. Otherwise convert with `documenttools.pdf_to_markdown` (`yes=True`, no interactive cost prompt), writing `.md` and `_pdf2md.json` beside the source.
 6. The original stays in the source directory. Conversion errors leave it untouched.
@@ -355,8 +365,8 @@ numbers belong to the content group.
 1. `*_pdf2md.json` files and `.md` files that have a convertible source beside them are sidecars: they are never sorted on their own and travel with their source document.
 2. Score PDFs (notation chars — SMuFL music fonts, word-boundary match on the font name, or Unicode private-use-area glyphs — must reach `pdf2md.MUSIC_CHAR_MIN` and `MUSIC_CHAR_RATIO` of all text-layer chars, detected via `pdf2md._has_music_notation`; the ratio keeps icon/symbol fonts in ordinary documents from being flagged) are renamed to `<stem>_sheet-music.pdf` before matching — filename crits such as `sheet-music` route them. They get text-mode markup (`mode=text`: text layer only, no vision call, no notation content) so JEV tagging and content crits work on them. Files already named `*_sheet-music` keep their name; a numeric suffix (`_sheet-music-1`, …) resolves collisions. With `[DOCPREP] transcode_sheetmusic=true` (default `false`) and Audiveris available, the score is additionally converted via OMR to `<stem>.mxl` beside the source (timeout `[DOCPREP] audiveris_timeout`, default 600 s); the `.mxl` and the Audiveris project file `<stem>.omr` (kept for manual review/correction in the Audiveris GUI) travel with the PDF like other sidecars. `audiveris` may be the install directory (its bundled `runtime\bin\java.exe` is called with `-cp app\* Audiveris` — the exe launcher can detach before OMR finishes), a direct executable, or empty (`PATH` lookup, then `C:\Program Files\Audiveris`). The PDF is copied to an ASCII temp name first because Audiveris argument parsing fails on non-ASCII paths. OMR failure or a missing executable only logs — the rename still happens.
 3. Image files (`.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`, `.bmp`) are classified art vs. document when `[DOCPREP] classify_images=true` (default off): grayscale bimodal histogram first, then tesseract OCR (`tesseract=` path, else `PATH` then default installs incl. the PDF24 bundle), then — only when OCR finds no text — a vision-model check (`image_model=`, else the markup model; disable via `classify_images_vlm=false`). Document images are renamed to `<stem>_doc-image<suffix>` and get a `.md` with the OCR/VLM text, so filename crits (`doc-image`), JEV tagging and content crits all work; art images keep their name and get no markup. With `classify_images=false` images are treated like any other file without markup support.
-3. Converter-supported files whose `.md` is missing are converted beside the source (conversion failures are logged and leave the file sortable by filename only).
-5. With `[JEV]` configured, the markup of every converter-supported file is classified via the OpenRouter Decisions API before matching, so every document gets tags. The answers are written as frontmatter fields (one per question, e.g. `category`, `document_type`, `classification`, plus `*_confidence`; `tags` is a YAML list of all choices in Obsidian style) into the `.md`; files that already carry a `category` field are skipped, so re-runs cost nothing. Because the frontmatter is part of the markup, bowl content criteria can match `category: 02_...` or tag strings directly. A markup whose source has no registered converter (e.g. a standalone `.md`) is not classified.
+3. Converter-supported files whose `.md` is missing are converted beside the source (conversion failures are logged and leave the file sortable by filename only); a PDF beyond `max_pages` converts only its first `max_pages` pages and the markup notes the truncation (`> stopped after N pages due to the limit set by DOCPREP`). Readable text sources (`.csv`, `.txt`) get a plain-copy `.md` sidecar instead of a conversion — it travels with the source like any markup, counts as a document sidecar for `remove_source`/sync-deletes, and feeds content crits without a model call.
+5. With `[JEV]` configured, the markup of every converter-supported file is classified via the OpenRouter Decisions API before matching, so every document gets tags. The answers are written as frontmatter fields (one per question, e.g. `category`, `document_type`, `classification`, plus `*_confidence`; `tags` is a YAML list of all choices in Obsidian style) into the `.md`; files that already carry a `category` field are skipped, so re-runs cost nothing. Because the frontmatter is part of the markup, bowl content criteria can match `category: 02_...` or tag strings directly. A markup whose source has no registered converter (e.g. a standalone `.md`) or is a text source (`.csv`, `.txt`) is not classified — those files route deterministic-only.
 6. Matching: first the content criteria against the `.md` content (substring, case-insensitive — specific identifiers win), then the filename criteria against the cleaned filename (substring, case-sensitive, like `bowldir`); `!DEFAULT` marks the fallback bowl.
 7. On a match the original moves to the bowl together with its `.md` and `*_pdf2md.json` sidecars; sidecars are renamed to the cleaned stem.
 8. `.eml` files that belong to a mail thread (`References`/`In-Reply-To`/`Message-ID`, normalized subject as fallback) share one combined `.md` named `YYYY-MM-DD <earliest member's cleaned stem>.md` (date from the first mail's `Date` header): it contains all bodies in date order (each preceded by a `## <date>` heading plus `- From:`/`- To:` and, when present, `- Cc:`/`- Subject:`/`- Delivered-To:`/`- List-Id:`/`- List-Unsubscribe:`/`- Attachments:` lines, so recipients stay matchable; `- Subject:` only when it differs from the thread subject) with quoted history (`-----Ursprüngliche Nachricht-----`, `On ... wrote:`, `>` lines) stripped and footers shared by several mails kept only in the last one. HTML link targets survive as `[text](url)`. Attachments are decoded to `attachments/` beside the markup, prefixed with the mail's message-doc id. Files duplicating an earlier file's `Message-ID` are discarded before sorting. Thread groups are computed once per run before members move. Each member's match uses the shared markup; the last remaining member moves it along under its original name, so exactly one thread `.md` exists and members sorted earlier carry no markup. JEV classifies the shared file once. Single `.eml` mails get their own quote-stripped `.md` with the same optional header and attachment fields as usual. Disable with `[SETTINGS] email_threads=false`.
@@ -379,7 +389,7 @@ Configuration and rules:
 - `anonymize_settings(config_object)` — `[ANONYMIZE]` with defaults; adds `enabled` (`BOWLS_ANONYMIZE` non-empty) and `source_markers` used for orphan detection.
 - `gen_img_settings(config_object)` — `[GEN_IMG]` with defaults.
 - `jev_settings(config_object)` — `[JEV]` with defaults (incl. `routing_question` for presort routing).
-- `jev_definitions(path)` — build JEV `choice` questions from a definitions INI (`[CATEGORIES]`, `[DOCUMENT_TYPES]`, `[INSTRUCTIONS]`).
+- `jev_definitions(path, config_object='')` — build JEV `choice` questions from a definitions INI (`[CATEGORIES]`, `[DOCUMENT_TYPES]`, `[INSTRUCTIONS]`); with a config object, each domain's `[BOWLS_INBOX]` crits merge into the matching question's criteria, scope-labeled (`filename keywords:` / `content keywords:`) so the deterministic identifiers steer the model too — crits already covered are skipped.
 
 Bowl listing:
 
@@ -394,7 +404,8 @@ Bowl matching (return `'/<bowl>'` or `''`):
 - `bowldir_docprep(file, config_object)`
 - `bowldir_anonymize(file, config_object)`
 - `bowldir_gen_img(file, config_object)`; `is_gen_img_prompt(file)` accepts only `<slug>_prompt.txt`; `gen_img_slug(file)` returns `<slug>`; `gen_img_reference(directory, slug)` resolves the slug or general reference image.
-- `bowldir_inbox(file, config_object, markup_path=None)` — like `bowldir`, but the content pass searches the `.md` markup file instead of the PDF.
+- `bowldir_inbox(file, config_object, markup_path=None, exclude_domains=())` — like `bowldir`, but the content pass searches the `.md` markup file instead of the PDF; `exclude_domains` (the negatives ledger) removes a domain's bowls from the match so the next matching domain wins.
+- `bowldir_target_dirs(file, targetdir)` — `/dir` when the cleaned filename starts with a top-level targetdir directory name (minus a trailing numeric/bracket qualifier, separator-insensitive, boundary-checked).
 
 Filenames:
 

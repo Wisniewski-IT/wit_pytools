@@ -5,6 +5,9 @@ import shutil
 import subprocess
 import tempfile
 import logging
+import time
+import json
+import hashlib
 
 # pdfminer floods logs with per-font warnings (FontBBox etc.)
 logging.getLogger('pdfminer').setLevel(logging.ERROR)
@@ -117,6 +120,7 @@ def matchstring(file, matchtable=''):
         elif token.casefold() in folded:
             return True
     return False
+
 
 def _is_ignored_dir(path, root, ignore_dirs):
     """True when path or an ancestor (relative to root) matches ignore_dirs."""
@@ -258,6 +262,34 @@ def bowllist_docprep(config_object=''):
             bowls.append(bowl)
     return bowls
 
+# leading mail-export attachment id stripped via the clean mechanism:
+# '<20+ hex>-' or '<8>-<4>-<4>[<-4>][<-12>] hex groups>-' (uuid forms);
+# no char classes (prepregex escapes brackets) and no {n,m} quantifier
+# commas — clean= entries are comma-separated
+_ATTACHMENT_ID_RE = (
+    r'^(?:(?:\d|a|b|c|d|e|f){20}(?:\d|a|b|c|d|e|f)*'
+    r'|(?:\d|a|b|c|d|e|f){8}(?:-(?:\d|a|b|c|d|e|f){4}){2}'
+    r'(?:-(?:\d|a|b|c|d|e|f){4})?(?:-(?:\d|a|b|c|d|e|f){12})?)-'
+)
+
+
+def strip_attachment_ids(config_object):
+    """Resolve [SETTINGS] strip_attachment_ids (default: docprep-capable
+    configs — BOWLS_DOCPREP bowls or BOWLS_INBOX, whose files pass
+    through handle_docprep)."""
+    settings = (
+        config_object['SETTINGS']
+        if config_object.has_section('SETTINGS') else {}
+    )
+    value = settings.get('strip_attachment_ids')
+    if value is None:
+        return bool(
+            bowllist_docprep(config_object)
+            or bowllist_inbox(config_object)
+        )
+    return value.strip().lower() == 'true'
+
+
 # check if file matches a criteria for a document preparation bowl and return the corresponding bowl
 def bowldir_docprep(file, config_object=''):
     if not (config_object and len(config_object) > 0 and config_object.has_section("BOWLS_DOCPREP")):
@@ -370,12 +402,23 @@ def _crit_match(crit, text):
 
 
 # check if file matches a criteria for an inbox bowl and return the corresponding bowl
-def bowldir_inbox(file, config_object='', markup_path=None):
+def bowldir_inbox(file, config_object='', markup_path=None, exclude_domains=()):
     if not (config_object and len(config_object) > 0 and config_object.has_section("BOWLS_INBOX")):
         return ''
 
     default_bowl = ''
     bowls = list(config_object.items("BOWLS_INBOX"))
+    excluded = {str(d).casefold() for d in exclude_domains}
+    if excluded:
+        # bowls of a human-rejected domain never match — the next
+        # matching domain wins instead of falling back to the default
+        staging = jev_settings(config_object).get('staging') or 'review'
+        bowls = [
+            (bowl, critlist)
+            for bowl, critlist in bowls
+            if '!DEFAULT' in critlist
+            or _inbox_bowl_domain(bowl, staging).casefold() not in excluded
+        ]
 
     # First pass: content search in the markup variant (specific identifiers)
     if markup_path:
@@ -461,6 +504,60 @@ def bowldir(file, config_object='', file_path=None, check_content=False):
     if default_bowl:
         return '/' + default_bowl
     return ''
+
+
+def _dir_key(dirname):
+    """Directory sort key: name up to the first digit or bracket.
+
+    'My Directory 188' -> 'My Directory',
+    'My Directory [asd]' -> 'My Directory'.
+    """
+    match = re.search(r'[\d([{]', dirname)
+    return (dirname[:match.start()] if match else dirname).strip()
+
+
+def _prefix_norm(text):
+    # separators are equivalent for prefix matching
+    return normalize_spaces(
+        text.replace('_', ' ').replace('-', ' ')
+    ).casefold()
+
+
+def _default_bowl(config_object, section='BOWLS'):
+    """Bowl name carrying the !DEFAULT marker, '' when none is set."""
+    if config_object and config_object.has_section(section):
+        for bowl, critlist in config_object.items(section):
+            if '!DEFAULT' in critlist:
+                return bowl
+    return ''
+
+
+def bowldir_target_dirs(file, targetdir):
+    """'/dir' when the filename starts with a top-level targetdir name.
+
+    Directory names compare minus a trailing numeric/bracket qualifier
+    ('My Directory 188' -> 'My Directory'); separators are equivalent
+    ('my_directory x' and 'my directory-x' both match 'My Directory').
+    """
+    target = Path(targetdir)
+    if not target.is_dir():
+        return ''
+    stem = _prefix_norm(Path(str(file)).stem)
+    candidates = sorted(
+        (
+            (_prefix_norm(_dir_key(entry.name)), entry.name)
+            for entry in target.iterdir()
+            if entry.is_dir() and _dir_key(entry.name)
+        ),
+        key=lambda item: (-len(item[0]), item[1]),
+    )
+    for key, dirname in candidates:
+        if stem.startswith(key) and (
+            len(stem) == len(key) or not stem[len(key)].isalnum()
+        ):
+            return '/' + dirname
+    return ''
+
 
 # check if gps tag bowls are configured
 def bowllist_gps_tags(config_object=''):
@@ -976,6 +1073,7 @@ def _docprep_pdf(source, output_path, settings):
         write_sidecar=write_sidecar,
         overwrite=False,
         mode=settings['mode'],
+        end_page=settings.get('end_page'),
         model=settings['model'],
         language=settings['language'],
         dpi=settings['dpi'],
@@ -1642,6 +1740,10 @@ DOCPREP_CONVERTERS = {
     '.bmp': (_image_page_count, _docprep_img),
 }
 
+# Directly readable text sources act as their own content for inbox
+# crit matching (no docprep markup is ever generated for them).
+_INBOX_TEXT_SUFFIXES = frozenset({'.csv', '.txt'})
+
 # Text extensions anonymized via plain replacement in ANONYMIZE bowls.
 ANONYMIZE_TEXT_EXTENSIONS = {'.md', '.txt', '.json', '.csv', '.log'}
 # Structured formats with a planned adapter; warned about until implemented.
@@ -2006,9 +2108,10 @@ def _mirrored_target_dir(target_root, relative_parent):
 
 
 def _docprep_source_has_document(markdown_path):
+    extensions = set(DOCPREP_CONVERTERS) | _INBOX_TEXT_SUFFIXES
     return any(
         markdown_path.with_name(f"{markdown_path.stem}{extension}").is_file()
-        for extension in DOCPREP_CONVERTERS
+        for extension in extensions
     )
 
 
@@ -2105,13 +2208,21 @@ def handle_docprep(file, sourcedir, targetdir, bowl, clean, config_object, filem
 
     try:
         pages = page_count(source)
-        if pages > settings['max_pages']:
+        truncated = (
+            pages > settings['max_pages']
+            and source.suffix.lower() == '.pdf'
+        )
+        if pages > settings['max_pages'] and not truncated:
             message = f"Doc_prep: skipping {source.name}: {pages} pages exceed max_pages={settings['max_pages']}"
             log_message(message, level="WARNING")
             print(message)
             return False
         conversion_settings = dict(settings)
         conversion_settings['sidecar_path'] = str(sidecar_path)
+        if truncated:
+            # Only the first max_pages pages are converted; a note in
+            # the markup states that it is incomplete.
+            conversion_settings['end_page'] = settings['max_pages']
         if source.suffix.lower() == '.eml':
             conversion_settings['attachments_dir'] = str(
                 source.parent / 'attachments'
@@ -2119,6 +2230,17 @@ def handle_docprep(file, sourcedir, targetdir, bowl, clean, config_object, filem
         if mode:
             conversion_settings['mode'] = mode
         convert(source, output_path, conversion_settings)
+        if truncated:
+            message = (
+                f"stopped after {settings['max_pages']} pages "
+                "due to the limit set by DOCPREP"
+            )
+            with output_path.open('a', encoding='utf-8') as markup:
+                markup.write(f"\n\n> {message}\n")
+            log_message(
+                f"Doc_prep: {source.name}: {message}", level="INFO"
+            )
+            print(f"Doc_prep: {source.name}: {message}")
         message = f"Doc_prep: created {output_path}"
         log_message(message, level="INFO")
         print(message)
@@ -2131,6 +2253,29 @@ def handle_docprep(file, sourcedir, targetdir, bowl, clean, config_object, filem
     if filemode == 'nc':
         _queue_nc_rescan(output_path.parent)
     return True
+
+
+def _inbox_text_markup(source, markup_path, dryrun):
+    """Copy a readable text source (.csv/.txt) into its .md markup so the
+    JEV tags land on a real sidecar like any convertible document."""
+    if markup_path.is_file():
+        return
+    if dryrun:
+        print(f"  Doc_prep (dryrun): text markup {markup_path}")
+        return
+    try:
+        markup_path.write_text(
+            source.read_text(encoding='utf-8', errors='replace'),
+            encoding='utf-8',
+        )
+        message = f"Doc_prep: created text markup {markup_path}"
+        log_message(message, level="INFO")
+        print(message)
+    except OSError as e:
+        log_message(
+            f"Inbox: text markup failed for {source.name}: {e}",
+            level="ERROR",
+        )
 
 
 def _inbox_is_sidecar(source):
@@ -2349,11 +2494,15 @@ def jev_settings(config_object):
     }
 
 
-def jev_definitions(path):
+def jev_definitions(path, config_object=None):
     """Load JEV choice questions from an INI definitions file.
 
     Every section except [INSTRUCTIONS] becomes one 'choice' question; the
     lowercased section name is the question id and the frontmatter field.
+
+    With a config_object, each criterion's description gains the matching
+    domain's [BOWLS_INBOX] crits — deterministic signals the model never
+    sees otherwise (e.g. 'WIT-amex' filename prefixes).
     """
     defs = ConfigParser()
     defs.optionxform = str
@@ -2380,7 +2529,54 @@ def jev_definitions(path):
             'instructions': instructions,
             'criteria': criteria,
         }
+    if (
+        config_object
+        and len(config_object) > 0
+        and config_object.has_section('BOWLS_INBOX')
+    ):
+        _jev_merge_bowl_crits(questions, config_object)
     return questions
+
+
+def _jev_merge_bowl_crits(questions, config_object):
+    """Append a domain's inbox bowl crits to its criteria description.
+
+    Name crits (left of ';') are labeled 'filename keywords', content
+    crits 'content keywords' — the model gets the same scoping the
+    deterministic match uses. Crits already present in the description
+    and '!' case markers are dropped.
+    """
+    def _norm(s):
+        return ''.join(c for c in s.lstrip('!') if c.isalnum()).casefold()
+
+    staging = jev_settings(config_object).get('staging') or 'review'
+    by_domain = {}
+    for bowl, critlist in config_object.items('BOWLS_INBOX'):
+        if '!DEFAULT' in critlist:
+            continue
+        domain = _inbox_bowl_domain(bowl, staging).casefold()
+        names, contents = _split_inbox_crits(critlist)
+        entry = by_domain.setdefault(domain, ([], []))
+        entry[0].extend(names)
+        entry[1].extend(contents)
+    for question in questions.values():
+        for name, desc in question['criteria'].items():
+            names, contents = by_domain.get(name.casefold(), ([], []))
+            desc_key = _norm(desc)
+            extra = ''
+            for label, crits in (
+                ('filename keywords', names),
+                ('content keywords', contents),
+            ):
+                new = [
+                    crit.lstrip('!')
+                    for crit in crits
+                    if _norm(crit) not in desc_key
+                ]
+                if new:
+                    extra += f' | {label}: ' + ', '.join(new)
+            if extra:
+                question['criteria'][name] = desc + extra
 
 
 def _md_frontmatter_fields(markup_path):
@@ -2661,7 +2857,7 @@ def _jev_tag_markup(source, markup_path, config_object, dryrun, force=False):
     if dryrun:
         print(f"  JEV (dryrun): classify {markup_path.name}")
         return
-    questions = jev_definitions(settings['definitions_file'])
+    questions = jev_definitions(settings['definitions_file'], config_object)
     if not questions:
         return
     text = markup_path.read_text(encoding='utf-8', errors='replace')
@@ -2899,7 +3095,77 @@ def _apply_structure_changes(
     return True
 
 
-def check_domain_structures(config_object, targetdir=None):
+def _scan_tree(root):
+    """Relative dir paths and file sizes below root in one scandir pass —
+    DirEntry.is_dir()/.stat() reuse readdir attributes, no extra stat."""
+    dirs = set()
+    files = {}
+    stack = [(root, '')]
+    while stack:
+        base, rel = stack.pop()
+        try:
+            with os.scandir(base) as it:
+                for entry in it:
+                    child = f'{rel}/{entry.name}' if rel else entry.name
+                    if entry.is_dir():
+                        dirs.add(child)
+                        stack.append((entry.path, child))
+                    elif entry.is_file():
+                        files[child] = entry.stat().st_size
+        except OSError:
+            continue
+    return dirs, files
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def domain_file_duplicates(source, domain, config_object, extra_root=None):
+    """Existing files in the domain tree with identical content.
+
+    Size-prefiltered against the domain-files-<domain>.json index built
+    by check_domain_structures (live domain tree) plus a live scandir of
+    extra_root (local filing mirror); only same-size candidates are
+    sha256-verified — nothing else is read."""
+    settings = (
+        config_object['SETTINGS']
+        if config_object.has_section('SETTINGS') else {}
+    )
+    root = (settings.get('structure_root', '') or '').strip()
+    snap_dir = (settings.get('structure_snapshot_dir', '') or '').strip()
+    if not (root and snap_dir and domain):
+        return []
+    index_path = Path(snap_dir) / f'domain-files-{domain.casefold()}.json'
+    candidates = {}
+    try:
+        for rel, size in json.loads(index_path.read_text(
+                encoding='utf-8')).items():
+            candidates[Path(root) / rel] = size
+    except (OSError, json.JSONDecodeError):
+        pass
+    if extra_root:
+        for rel, size in _scan_tree(extra_root)[1].items():
+            candidates[Path(extra_root) / rel] = size
+    try:
+        source_size = source.stat().st_size
+    except OSError:
+        return []
+    hits = [p for p, s in candidates.items() if s == source_size]
+    if not hits:
+        return []
+    source_hash = _sha256_file(source)
+    return [
+        p for p in hits
+        if p.is_file() and _sha256_file(p) == source_hash
+    ]
+
+
+def check_domain_structures(config_object, targetdir=None, only_domain=None):
     """Preflight: diff live domain trees against structure snapshots.
 
     Enabled by [SETTINGS] structure_root + structure_snapshot_dir; each
@@ -2908,6 +3174,8 @@ def check_domain_structures(config_object, targetdir=None):
     targetdir/<domain> silently. Removed dirs (a rename shows as
     -old/+new) stop the run: return False so the caller aborts until
     the structure is handled and the snapshot updated.
+    ``only_domain`` limits the scan to one domain (inbox-<domain>.ini
+    runs don't need the other domains' trees).
     """
     settings = (
         config_object['SETTINGS']
@@ -2923,6 +3191,8 @@ def check_domain_structures(config_object, targetdir=None):
     }
     for snap in sorted(Path(snap_dir).glob('domain-structure-*.md')):
         domain = snap.stem.removeprefix('domain-structure-')
+        if only_domain and domain.casefold() != only_domain.casefold():
+            continue
         live_root = root_dirs.get(domain.casefold())
         if live_root is None:
             message = (
@@ -2933,10 +3203,34 @@ def check_domain_structures(config_object, targetdir=None):
             ok = False
             continue
         expected = _structure_snapshot_dirs(snap)
-        live = {
-            str(p.relative_to(live_root)).replace('\\', '/')
-            for p in live_root.rglob('*') if p.is_dir()
-        }
+        print(f"Preflight {domain}: scanning {live_root} ...")
+        t0 = time.monotonic()
+        live, files = _scan_tree(live_root)
+        message = (
+            f"Preflight {domain}: scanned {len(live)} dirs, "
+            f"{len(files)} files in {time.monotonic() - t0:.1f}s"
+        )
+        log_message(message, level="INFO")
+        print(message)
+        # path->size index for duplicate checks against the domain tree —
+        # keys are relative to structure_root, so they carry the domain
+        # dir name (live_root.name) as their first component
+        index_path = (
+            Path(snap_dir) / f'domain-files-{domain.casefold()}.json'
+        )
+        try:
+            index_path.write_text(
+                json.dumps(
+                    {f'{live_root.name}/{rel}': s for rel, s in files.items()},
+                    ensure_ascii=False, indent=0,
+                ),
+                encoding='utf-8',
+            )
+        except OSError as e:
+            log_message(
+                f"Preflight {domain}: cannot write {index_path}: {e}",
+                level="ERROR",
+            )
         added = sorted(live - expected)
         removed = sorted(expected - live)
         if not added and not removed:
@@ -3077,7 +3371,7 @@ def _inbox_jev_bowl(markup_path, config_object):
     )
 
 
-def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite, skip_unmatched=True, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False):
+def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, replacements, dryrun, overwrite, skip_unmatched=True, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False, check_domain=None):
     """Sort a file into an inbox bowl together with its markup sidecars.
 
     Supported documents get a Markdown variant next to the source via the
@@ -3121,70 +3415,93 @@ def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, rep
         delfile(sourcedir, source.name, dryrun=dryrun)
         return
 
+    # Detailed filing: reject content that already exists in the domain
+    # tree (or the local mirror) — checked before conversion/JEV cost.
+    if check_domain:
+        dupes = domain_file_duplicates(
+            source, check_domain, config_object,
+            extra_root=Path(targetdir),
+        )
+        if dupes:
+            message = (
+                f"  Duplicate in {check_domain}: {source.name} "
+                f"-> {dupes[0]}"
+            )
+            log_message(message, level="WARNING")
+            print(message)
+            return
+
     # Deterministic match first: a cleaned-name or existing-markup match
     # decides the bowl without conversion or JEV cost.
     bowl = ''
+    negative_domains = _inbox_negatives.get(nfile, ())
     if match_before_markup:
         bowl = bowldir_inbox(
             nfile, config_object,
             markup_path=markup_path if markup_path.is_file() else None,
+            exclude_domains=negative_domains,
         )
         if bowl.lstrip('/') == (default_bowl or ''):
             bowl = ''
-    if not bowl or special_markup:
-        # Create the markup variant for convertible documents; scores and
-        # document images get one even when already routed so it can
-        # carry the JEV fields.
-        if source.suffix.lower() == '.eml' and email_threads:
-            eml_members = _inbox_eml_thread_file(
-                source, sourcedir, clean, replacements,
-                ignore_files,
+    if source.suffix.lower() == '.eml' and email_threads:
+        eml_members = _inbox_eml_thread_file(
+            source, sourcedir, clean, replacements,
+            ignore_files,
+        )
+    # Create the markup variant for every convertible document — the
+    # .md sidecar is needed downstream even when a name crit already
+    # routed the file. Scores get text-layer markup only.
+    if eml_members:
+        # Members of a mail thread share one combined markup file named
+        # after the earliest member; it is created once and copied into
+        # each member's bowl.
+        markup_path = _inbox_eml_thread_path(
+            sourcedir, eml_members, clean, replacements
+        )
+        if not markup_path.is_file():
+            if dryrun:
+                print(f"  Doc_prep (dryrun): thread markup {markup_path}")
+            else:
+                try:
+                    from wit_pytools.mailtools import eml_thread_to_markdown
+                    eml_thread_to_markdown(
+                        eml_members, markup_path,
+                        attachments_dir=markup_path.parent / 'attachments',
+                    )
+                    message = f"Doc_prep: created thread markup {markup_path}"
+                    log_message(message, level="INFO")
+                    print(message)
+                except Exception as e:
+                    log_message(
+                        f"Inbox: thread markup conversion failed for "
+                        f"{source.name}: {e}",
+                        level="ERROR",
+                    )
+    elif source.suffix.lower() in _INBOX_TEXT_SUFFIXES:
+        _inbox_text_markup(source, markup_path, dryrun)
+    elif (
+        source.suffix.lower() in DOCPREP_CONVERTERS
+        and not markup_path.is_file()
+        and not art_image
+    ):
+        try:
+            handle_docprep(
+                source, sourcedir, targetdir, '', clean,
+                config_object, filemode, replacements, dryrun, overwrite,
+                # Scores get text-layer markup only: the JEV tags and
+                # crits need it, the notation is already in the .mxl.
+                mode='text' if sheet_music else None,
             )
-        if eml_members:
-            # Members of a mail thread share one combined markup file named
-            # after the earliest member; it is created once and copied into
-            # each member's bowl.
-            markup_path = _inbox_eml_thread_path(
-                sourcedir, eml_members, clean, replacements
+        except Exception as e:
+            log_message(
+                f"Inbox: markup conversion failed for {source.name}: {e}",
+                level="ERROR",
             )
-            if not markup_path.is_file():
-                if dryrun:
-                    print(f"  Doc_prep (dryrun): thread markup {markup_path}")
-                else:
-                    try:
-                        from wit_pytools.mailtools import eml_thread_to_markdown
-                        eml_thread_to_markdown(
-                            eml_members, markup_path,
-                            attachments_dir=markup_path.parent / 'attachments',
-                        )
-                        message = f"Doc_prep: created thread markup {markup_path}"
-                        log_message(message, level="INFO")
-                        print(message)
-                    except Exception as e:
-                        log_message(
-                            f"Inbox: thread markup conversion failed for "
-                            f"{source.name}: {e}",
-                            level="ERROR",
-                        )
-        elif (
-            source.suffix.lower() in DOCPREP_CONVERTERS
-            and not markup_path.is_file()
-            and not art_image
-        ):
-            try:
-                handle_docprep(
-                    source, sourcedir, targetdir, '', clean,
-                    config_object, filemode, replacements, dryrun, overwrite,
-                    # Scores get text-layer markup only: the JEV tags and
-                    # crits need it, the notation is already in the .mxl.
-                    mode='text' if sheet_music else None,
-                )
-            except Exception as e:
-                log_message(
-                    f"Inbox: markup conversion failed for {source.name}: {e}",
-                    level="ERROR",
-                )
     markup = markup_path if markup_path.is_file() else None
+    # readable text sources (.csv/.txt) match content crits directly
+    content_src = markup or (
+        source if source.suffix.lower() in _INBOX_TEXT_SUFFIXES else None
+    )
 
     if (
         (not bowl or special_markup)
@@ -3197,14 +3514,17 @@ def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, rep
         # The JEV routing answer may name the bowl directly.
         bowl = _inbox_jev_bowl(markup, config_object)
     if not bowl:
-        bowl = bowldir_inbox(nfile, config_object, markup_path=markup)
+        bowl = bowldir_inbox(
+            nfile, config_object, markup_path=content_src,
+            exclude_domains=negative_domains,
+        )
     if (
         bowl
         and _inbox_bowl_domain(
             bowl.lstrip('/'),
             jev_settings(config_object).get('staging') or 'review',
         )
-        in _inbox_negatives.get(nfile, ())
+        in negative_domains
     ):
         # A human rejected this domain for the file: fall back to eval.
         print(f"  Negative domain excluded: {nfile} -> {bowl.lstrip('/')}")
@@ -3213,7 +3533,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, rep
         if skip_unmatched:
             print(f"  No inbox bowl match, skipping: {nfile}")
             _inbox_record_proposal(
-                nfile, markup,
+                nfile, content_src,
                 routing_question=jev_settings(config_object).get(
                     'routing_question'
                 ),
@@ -3222,7 +3542,7 @@ def handle_inbox(file, sourcedir, targetdir, clean, config_object, filemode, rep
         bowl = ''
     if default_bowl and bowl.lstrip('/') == default_bowl:
         _inbox_record_proposal(
-            nfile, markup,
+            nfile, content_src,
             routing_question=jev_settings(config_object).get(
                 'routing_question'
             ),
@@ -3345,21 +3665,32 @@ def process_inbox_eval(
         if asserted and not include_asserted:
             continue
         markup_path = source.with_suffix('.md')
+        if source.suffix.lower() in _INBOX_TEXT_SUFFIXES:
+            _inbox_text_markup(source, markup_path, dryrun)
         markup = markup_path if markup_path.is_file() else None
-        # Re-classify so a ruleset updated since the last run takes effect.
-        if markup and source.suffix.lower() in DOCPREP_CONVERTERS:
-            _jev_tag_markup(
-                source, markup, config_object, dryrun, force=True
-            )
-        bowl = _inbox_jev_bowl(markup, config_object)
-        if not bowl and (
-            not jev_settings(config_object).get('routing_question')
-            or source.suffix.lower() not in DOCPREP_CONVERTERS
-        ):
-            # Eval resolves domains via the JEV answer; deterministic
-            # crits apply only without a routing question or for files
-            # that can never produce markup (no JEV input possible).
-            bowl = bowldir_inbox(nfile, config_object, markup_path=markup)
+        # readable text sources (.csv/.txt) match content crits directly
+        content_src = markup or (
+            source
+            if source.suffix.lower() in _INBOX_TEXT_SUFFIXES
+            else None
+        )
+        # Deterministic crits first — same precedence as intake: a
+        # certain match skips the JEV call and overrides stale
+        # frontmatter answers. Bowls of rejected domains don't match.
+        bowl = bowldir_inbox(
+            nfile, config_object, markup_path=content_src,
+            exclude_domains=_inbox_negatives.get(nfile, ()),
+        )
+        if bowl.lstrip('/') == (default_bowl or ''):
+            bowl = ''
+        if not bowl:
+            # Re-classify so a ruleset updated since the last run
+            # takes effect.
+            if markup and source.suffix.lower() in DOCPREP_CONVERTERS:
+                _jev_tag_markup(
+                    source, markup, config_object, dryrun, force=True
+                )
+            bowl = _inbox_jev_bowl(markup, config_object)
         resolved = bowl.lstrip('/')
         if resolved == default_bowl:
             resolved = ''
@@ -3405,7 +3736,7 @@ def process_inbox_eval(
                 )
             else:
                 _inbox_record_proposal(
-                    nfile, markup, proposed_bowl=asserted or None,
+                    nfile, content_src, proposed_bowl=asserted or None,
                     routing_question=jev_settings(config_object).get(
                         'routing_question'
                     ),
@@ -3583,13 +3914,20 @@ def handle_pdf(file, sourcedir, targetdir, clean, config_object, filemode, repla
             nfile = normalize_spaces(nfile)
             file_path = file if isinstance(file, Path) else Path(os.path.join(sourcedir, str(file)))
             bowl = bowldir(nfile, config_object, file_path=file_path, check_content=check_content)
+            dir_bowl = bowldir_target_dirs(nfile, targetdir)
+            if dir_bowl and (
+                not bowl or bowl == '/' + _default_bowl(config_object)
+            ):
+                # a matching target directory is more specific than the
+                # catch-all default
+                bowl = dir_bowl
             if not dryrun:
                 movefile(sourcedir, file, targetdir + bowl, nfile, filemode, overwrite=overwrite, dryrun=dryrun)
         except Exception as e:
             log_message(f"Error handling PDF file {file.name}: {e}", level="ERROR")
     return
 
-def handlefile(file, sourcedir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name=False, dir_file_count=None, dirname=None, skip_unmatched=True, check_content=False, ignore_append=False, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False):
+def handlefile(file, sourcedir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name=False, dir_file_count=None, dirname=None, skip_unmatched=True, check_content=False, ignore_append=False, email_threads=True, remove_source=frozenset(), maintain_structure=False, ignore_files='', match_before_markup=False, check_domain=None):
     # First check if the file matches any of the specified file types
     file_matches_type = False
     file_ext = ''
@@ -3616,6 +3954,7 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, config_object, fil
             maintain_structure=maintain_structure,
             ignore_files=ignore_files,
             match_before_markup=match_before_markup,
+            check_domain=check_domain,
         )
         return
 
@@ -3719,6 +4058,13 @@ def handlefile(file, sourcedir, targetdir, ftype_sort, clean, config_object, fil
             nfile = cleanfilename(file.name, clean, replacements)
         
         bowl = bowldir(nfile, config_object, file_path=file, check_content=check_content)
+        dir_bowl = bowldir_target_dirs(nfile, targetdir)
+        if dir_bowl and (
+            not bowl or bowl == '/' + _default_bowl(config_object)
+        ):
+            # a matching target directory is more specific than the
+            # catch-all default
+            bowl = dir_bowl
         # Only move if a bowl was found and it's not empty
         if bowl:
             # Make sure we're not moving to the root target directory
@@ -3878,12 +4224,21 @@ def cinderellasort(
     match_before_markup = (
         settings.get('match_before_markup', 'false') or 'false'
     ).strip().lower() == 'true'
+    # duplicate check is enabled on domain detail-sort runs
+    # (inbox-<domain>.ini) — the intake ini has no domain suffix
+    check_domain = None
+    stem = Path(configfile).stem.casefold()
+    if stem.startswith('inbox-'):
+        check_domain = stem.removeprefix('inbox-')
     eval_rescan = (
         settings.get('eval_rescan', 'false') or 'false'
     ).strip().lower() == 'true'
     check_content = settings.get('check_content', 'false').strip().lower() == 'true'
     recursive = settings.get('recursive', 'true').strip().lower() == 'true'
     has_docprep_bowls = bool(bowllist_docprep(config_object))
+    strip_ids = strip_attachment_ids(config_object)
+    if strip_ids:
+        clean = f'{clean},{_ATTACHMENT_ID_RE}'
     clear_empty_directories = settings.get('clear-empty-directories')
     if clear_empty_directories is None:
         clear_empty_directories = not has_docprep_bowls
@@ -3920,7 +4275,8 @@ def cinderellasort(
         print(' gps move unmatched: ' + str(gps_moved_unmatched))
         print(' gps comp: ' + str(gps_compress))
         print(' skip unmatched: ' + str(skip_unmatched))
-        print(' clear empty dirs: ' + str(clear_empty_directories)) 
+        print(' clear empty dirs: ' + str(clear_empty_directories))
+        print(' strip attach ids: ' + str(strip_ids))
         print('  ignore files: ' + ignore_files)
         print('   ignore dirs: ' + ignore_dirs)
 
@@ -3977,7 +4333,8 @@ def cinderellasort(
         )
 
     # prepare for sort process
-    if not check_domain_structures(config_object, targetdir):
+    if not check_domain_structures(
+            config_object, targetdir, only_domain=check_domain):
         print("## Preflight failed: domain structure changed — run aborted")
         return 1
 
@@ -3997,7 +4354,7 @@ def cinderellasort(
         if single_ignored:
             print(f"Skipping ignored file: {file_name}")
         elif file_path.is_file():
-            handlefile(file_path, file_dir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, skip_unmatched=skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup)
+            handlefile(file_path, file_dir, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, skip_unmatched=skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup, check_domain=check_domain)
             _anonymize_single_file(
                 file_path,
                 file_dir,
@@ -4095,7 +4452,7 @@ def cinderellasort(
                 # Get directory name and file count for this file
                 dirname = os.path.basename(root) if use_directory_name else None
                 dir_count = dir_file_counts.get(root, 0) if use_directory_name else None
-                handlefile(file_path, root, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name, dir_count, dirname, skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup)
+                handlefile(file_path, root, targetdir, ftype_sort, clean, config_object, filemode, replacements, dryrun, overwrite, jpg_quality, gps_moved_unmatched, gps_compress, use_directory_name, dir_count, dirname, skip_unmatched, check_content=check_content, ignore_append=ignore_append, email_threads=email_threads, remove_source=remove_source, maintain_structure=maintain_structure, ignore_files=ignore_files, match_before_markup=match_before_markup, check_domain=check_domain)
                 processed_files += 1
         log_message(f"Processed {processed_files} files in {sourcedir} and subdirectories")
         
