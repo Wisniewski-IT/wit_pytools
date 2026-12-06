@@ -118,9 +118,19 @@ def chat(
     payload.update({key: value for key, value in params.items() if value is not None})
     body = request("chat/completions", payload, timeout=CHAT_TIMEOUT, api_key=api_key)
     try:
-        return body["choices"][0]["message"]["content"]
+        choice = body["choices"][0]
+        content = choice["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"Unexpected chat response: {body}") from exc
+    if not content:
+        # providers sometimes answer 200 with null content (length cutoff,
+        # reasoning-only reply, content filter) — surface the cause instead
+        # of returning None
+        finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+        raise RuntimeError(
+            f"Empty chat response (finish_reason={finish}): {str(body)[:2000]}"
+        )
+    return content
 
 
 def decide(

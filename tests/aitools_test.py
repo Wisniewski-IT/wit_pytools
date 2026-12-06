@@ -90,6 +90,24 @@ def test_attribution_headers_from_env(monkeypatch, api_key):
     assert calls[0]["headers"]["X-OpenRouter-Title"] == "witnctools"
 
 
+def test_chat_empty_content_raises(monkeypatch, api_key):
+    install_fake_request(
+        monkeypatch,
+        lambda m, u, k: FakeResponse(
+            {
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": None},
+                    }
+                ]
+            }
+        ),
+    )
+    with pytest.raises(RuntimeError, match="Empty chat response.*finish_reason=length"):
+        chat("hi", model="x/y")
+
+
 def test_api_error_is_surfaced(monkeypatch, api_key):
     install_fake_request(
         monkeypatch,
