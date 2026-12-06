@@ -528,15 +528,123 @@ def test_docprep_existing_markup_moves_to_source(tmp_path, monkeypatch):
     assert (source_dir / "Rechnung 2026.pdf").is_file()
 
 
-def test_docprep_max_pages_skips_large_documents(tmp_path, monkeypatch):
+def test_docprep_max_pages_truncates_large_documents(tmp_path, monkeypatch):
     source_dir, target_dir, config_path = _docprep_setup(tmp_path, docprep_section={"max_pages": "1"})
     calls = []
     monkeypatch.setitem(cs.DOCPREP_CONVERTERS, ".pdf", (cs._pdf_page_count, _fake_converter(calls)))
 
     cinderellasort(str(config_path), dryrun=False)
 
-    assert calls == []
-    assert (source_dir / "Rechnung 2026.pdf").is_file()
+    # Only the first max_pages pages are converted and the markup
+    # carries a note that it is incomplete.
+    assert len(calls) == 1
+    assert calls[0]["settings"]["end_page"] == 1
+    assert "stopped after 1 pages due to the limit set by DOCPREP" in (
+        calls[0]["output"].read_text(encoding="utf-8")
+    )
+
+
+def test_bowldir_target_dirs_prefix_match(tmp_path):
+    (tmp_path / "My Directory").mkdir()
+    (tmp_path / "My Directory 188").mkdir()
+    (tmp_path / "Scans [new]").mkdir()
+
+    # key truncation at digits/brackets + separator-insensitive prefix
+    assert cs.bowldir_target_dirs(
+        "my directory_filename continued.pdf", tmp_path
+    ) == "/My Directory"
+    assert cs.bowldir_target_dirs(
+        "scans_invoice.pdf", tmp_path
+    ) == "/Scans [new]"
+    # a digit/bracket qualifier on the filename still matches the key
+    assert cs.bowldir_target_dirs(
+        "My Directory 188 report.pdf", tmp_path
+    ) == "/My Directory"
+    # no separator boundary -> no match
+    assert cs.bowldir_target_dirs(
+        "my directoryx_file.pdf", tmp_path
+    ) == ""
+    assert cs.bowldir_target_dirs("unrelated.pdf", tmp_path) == ""
+
+
+def test_targetdir_prefix_beats_default_bowl(tmp_path, monkeypatch):
+    target_dir = tmp_path / "target"
+    (target_dir / "My Directory").mkdir(parents=True)
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    file_path = source_dir / "my directory_filename continued.txt"
+    file_path.write_text("data")
+
+    config = ConfigParser()
+    config.optionxform = str
+    config.add_section("BOWLS")
+    config.set("BOWLS", "Elsewhere", "!DEFAULT")
+
+    captured = {}
+
+    def fake_movefile(sourcedir, file, destdir, nfile, filemode, overwrite=False, dryrun=False):
+        captured["destdir"] = destdir
+
+    monkeypatch.setattr("wit_pytools.cinderellasort.movefile", fake_movefile)
+
+    handlefile(
+        file_path,
+        str(source_dir),
+        str(target_dir),
+        ".txt",
+        "",
+        config,
+        "win",
+        {},
+        dryrun=False,
+        overwrite=False,
+        jpg_quality=85,
+        gps_moved_unmatched=False,
+        gps_compress=False,
+    )
+
+    assert captured["destdir"].endswith("My Directory")
+
+
+def test_bowldir_crit_beats_targetdir_prefix(tmp_path, monkeypatch):
+    target_dir = tmp_path / "target"
+    (target_dir / "My Directory").mkdir(parents=True)
+    (target_dir / "Invoices").mkdir()
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    file_path = source_dir / "my directory invoice 42.txt"
+    file_path.write_text("data")
+
+    config = ConfigParser()
+    config.optionxform = str
+    config.add_section("BOWLS")
+    config.set("BOWLS", "Invoices", "invoice")
+    config.set("BOWLS", "Elsewhere", "!DEFAULT")
+
+    captured = {}
+
+    def fake_movefile(sourcedir, file, destdir, nfile, filemode, overwrite=False, dryrun=False):
+        captured["destdir"] = destdir
+
+    monkeypatch.setattr("wit_pytools.cinderellasort.movefile", fake_movefile)
+
+    handlefile(
+        file_path,
+        str(source_dir),
+        str(target_dir),
+        ".txt",
+        "",
+        config,
+        "win",
+        {},
+        dryrun=False,
+        overwrite=False,
+        jpg_quality=85,
+        gps_moved_unmatched=False,
+        gps_compress=False,
+    )
+
+    assert captured["destdir"].endswith("Invoices")
 
 
 def test_docprep_non_matching_pdf_uses_standard_bowls(tmp_path, monkeypatch):
@@ -1712,6 +1820,42 @@ def test_jev_definitions_rejects_spaced_criteria(tmp_path):
         cs.jev_definitions(path)
 
 
+def test_jev_definitions_merges_bowl_crits(tmp_path):
+    definitions = ConfigParser()
+    definitions.optionxform = str
+    definitions["DOMAIN"] = {
+        "FAW": "Private family documents.",
+        "VIM": "Musikschule.",
+    }
+    path = tmp_path / "defs.ini"
+    with path.open("w", encoding="utf-8") as fp:
+        definitions.write(fp)
+    config = ConfigParser()
+    config.optionxform = str
+    config["JEV"] = {"staging": "+presort"}
+    config["BOWLS_INBOX"] = {
+        "+presort\\FAW": "Wisniewski, !Exact, family;01043978",
+        "+domainsort": "!DEFAULT",
+        "3D-print": ".stl",
+    }
+
+    questions = cs.jev_definitions(path, config)
+
+    criteria = questions["domain"]["criteria"]
+    # 'family' already covered by the description, '!' marker stripped
+    assert criteria["FAW"] == (
+        "Private family documents. | "
+        "filename keywords: Wisniewski, Exact | "
+        "content keywords: 01043978"
+    )
+    # no bowl matches the VIM domain — untouched
+    assert criteria["VIM"] == "Musikschule."
+    # without a config object nothing is merged
+    assert cs.jev_definitions(path)["domain"]["criteria"]["FAW"] == (
+        "Private family documents."
+    )
+
+
 def test_inbox_jev_tags_replace_spaces(tmp_path, monkeypatch):
     source_dir, target_dir, config_path = _inbox_setup(
         tmp_path, pdf_name="Rechnung 2026.pdf", jev_section={}
@@ -2142,7 +2286,7 @@ def test_run_without_jev_prints_no_reminder(tmp_path, monkeypatch, capsys):
     assert "update your criteria for files sorted to !DEFAULT" not in out
 
 
-def test_inbox_match_before_markup_skips_conversion(tmp_path, monkeypatch):
+def test_inbox_match_before_markup_converts_but_skips_jev(tmp_path, monkeypatch):
     source_dir, target_dir, config_path = _inbox_setup(
         tmp_path,
         pdf_name="Rechnung 2026.pdf",
@@ -2163,10 +2307,10 @@ def test_inbox_match_before_markup_skips_conversion(tmp_path, monkeypatch):
 
     cinderellasort(str(config_path), dryrun=False)
 
-    assert calls == [], "deterministic match must not convert"
+    assert len(calls) == 1, "markup is always created during intake"
     assert jev_calls == [], "deterministic match must not classify"
     assert (target_dir / "Rechnungen" / "Rechnung 2026.pdf").is_file()
-    assert not (target_dir / "Rechnungen" / "Rechnung 2026.md").exists()
+    assert (target_dir / "Rechnungen" / "Rechnung 2026.md").is_file()
 
 
 def test_inbox_match_before_markup_uses_existing_markup(tmp_path, monkeypatch):
@@ -2538,9 +2682,9 @@ def test_inbox_eval_rescan_jev_reclassifies(tmp_path, monkeypatch):
     assert (target_dir / "WIT" / "doc.md").is_file()
 
 
-def test_inbox_eval_rescan_convertible_ignores_crits(tmp_path, monkeypatch):
-    # with routing_question, eval resolves only via JEV — a matching
-    # filename crit must not pull a convertible file out of eval
+def test_inbox_eval_rescan_convertible_crits_win(tmp_path, monkeypatch):
+    # deterministic crits outrank the JEV answer in eval, same as at
+    # intake — a matching crit skips re-classification entirely
     source_dir, target_dir, config_path = _eval_setup(
         tmp_path,
         inbox_bowls={"FAW": "doc", "INBOX-eval": "!DEFAULT"},
@@ -2551,27 +2695,21 @@ def test_inbox_eval_rescan_convertible_ignores_crits(tmp_path, monkeypatch):
         settings_section={"eval_rescan": "true"},
         jev_section={"routing_question": "domain"},
     )
-    answers = {
-        **JEV_ANSWERS,
-        "domain": {
-            "type": "choice",
-            "choice": "99_Unclassified",
-            "confidence": 0.9,
-        },
-    }
+    calls = []
     monkeypatch.setattr(
-        "wit_pytools.aitools.openrouter.decide", _fake_decide(answers)
+        "wit_pytools.aitools.openrouter.decide",
+        _fake_decide(JEV_ANSWERS, calls),
     )
 
     cinderellasort(str(config_path), dryrun=False)
 
-    assert (target_dir / "INBOX-eval" / "doc.pdf").is_file()
-    assert not (target_dir / "FAW" / "doc.pdf").exists()
+    assert (target_dir / "FAW" / "doc.pdf").is_file()
+    assert len(calls) == 0, "deterministic match skips the JEV call"
 
 
 def test_inbox_eval_rescan_nonconvertible_uses_crits(tmp_path, monkeypatch):
-    # files that can never produce markup (no JEV input) still resolve
-    # via filename crits — their name is the only routing signal
+    # text sources get a plain .md markup copy but no JEV call — their
+    # filename/content crits are the routing signal
     source_dir, target_dir, config_path = _eval_setup(
         tmp_path,
         inbox_bowls={"FAW": "FAW-amex", "INBOX-eval": "!DEFAULT"},
@@ -2588,8 +2726,9 @@ def test_inbox_eval_rescan_nonconvertible_uses_crits(tmp_path, monkeypatch):
 
     cinderellasort(str(config_path), dryrun=False)
 
-    assert not calls, "non-convertible files need no JEV call"
+    assert not calls, "text sources need no JEV call"
     assert (target_dir / "FAW" / "FAW-amex-statement.csv").is_file()
+    assert (target_dir / "FAW" / "FAW-amex-statement.md").is_file()
 
 
 def _detail_ini(tmp_path, table_overrides, bowls=None):
@@ -2827,6 +2966,50 @@ def test_structure_preflight_stops_on_removed_dir(tmp_path, capsys):
     assert not (target_dir / "WIT" / "new").exists()
 
 
+def test_domain_file_duplicates(tmp_path):
+    live_root = tmp_path / "live"
+    (live_root / "WIT" / "a").mkdir(parents=True)
+    (live_root / "WIT" / "a" / "dup.pdf").write_bytes(b"same-bytes")
+    (live_root / "WIT" / "a" / "other.pdf").write_bytes(b"same-size!")
+    (live_root / "WIT" / "bigger.pdf").write_bytes(b"same-bytes-plus")
+    snap_dir = tmp_path / "snaps"
+    snap_dir.mkdir()
+    (snap_dir / "domain-structure-wit.md").write_text(
+        "# x\n```text\nWIT/\n  a\n```\n", encoding="utf-8"
+    )
+    config = ConfigParser()
+    config.optionxform = str
+    config["SETTINGS"] = {
+        "structure_root": str(live_root),
+        "structure_snapshot_dir": str(snap_dir),
+    }
+    cs.check_domain_structures(config)
+    # preflight wrote the path->size index
+    assert (snap_dir / "domain-files-wit.json").is_file()
+
+    source = tmp_path / "new.pdf"
+    source.write_bytes(b"same-bytes")
+    dupes = cs.domain_file_duplicates(source, "wit", config)
+    assert dupes == [live_root / "WIT" / "a" / "dup.pdf"]
+
+    # same size, different content: hashed, not a dupe
+    source.write_bytes(b"sam3-bytes")
+    assert cs.domain_file_duplicates(source, "wit", config) == []
+    # different size: skipped without hashing
+    source.write_bytes(b"longer-content")
+    assert cs.domain_file_duplicates(source, "wit", config) == []
+    # unknown domain / missing index: no check
+    assert cs.domain_file_duplicates(source, "xyz", config) == []
+    # local mirror candidate via extra_root
+    mirror = tmp_path / "mirror"
+    (mirror / "deep").mkdir(parents=True)
+    (mirror / "deep" / "m.pdf").write_bytes(b"mirror-content")
+    source.write_bytes(b"mirror-content")
+    dupes = cs.domain_file_duplicates(
+        source, "wit", config, extra_root=mirror)
+    assert dupes == [mirror / "deep" / "m.pdf"]
+
+
 def test_structure_preflight_add_only_mirrors(tmp_path, capsys):
     live_root = tmp_path / "live"
     (live_root / "WIT" / "a" / "new").mkdir(parents=True)
@@ -3059,6 +3242,48 @@ def test_inbox_negative_blocks_domain_match(tmp_path, monkeypatch):
 
     assert not (target_dir / "WIT" / "scan001.pdf").exists()
     assert (target_dir / "INBOX-eval" / "scan001.pdf").is_file()
+
+
+def test_strip_attachment_ids_resolution():
+    config = ConfigParser()
+    config.optionxform = str
+    # default off without docprep-capable bowls, on with them
+    assert cs.strip_attachment_ids(config) is False
+    config["BOWLS_INBOX"] = {"+presort\\FAW": "Wisniewski"}
+    assert cs.strip_attachment_ids(config) is True
+    config["BOWLS_DOCPREP"] = {"Rechnungen": "Rechnung"}
+    assert cs.strip_attachment_ids(config) is True
+    del config["BOWLS_INBOX"]
+    config["SETTINGS"] = {"strip_attachment_ids": "false"}
+    assert cs.strip_attachment_ids(config) is False
+    config["SETTINGS"] = {"strip_attachment_ids": "true"}
+    assert cs.strip_attachment_ids(config) is True
+
+
+def test_cleanfilename_strips_attachment_id():
+    clean = f'x,{cs._ATTACHMENT_ID_RE}'
+    assert cleanfilename(
+        "2f38c38ee41b9eb001440775-invoice.pdf", clean, {}
+    ) == "invoice.pdf"
+    assert cleanfilename(
+        "b6b49c87-7ba8-4384-89db-spec.pdf", clean, {}
+    ) == "spec.pdf"
+    # short prefixes and plain names stay untouched
+    assert cleanfilename("ab12-report.pdf", clean, {}) == "ab12-report.pdf"
+
+
+def test_inbox_csv_matches_content_crit(tmp_path):
+    source_dir, target_dir, config_path = _inbox_setup(
+        tmp_path,
+        inbox_bowls={"FAW": ";230678934", "INBOX-eval": "!DEFAULT"},
+        extra_files=["statement.csv"],
+        ftype_sort=".pdf,.csv",
+    )
+    (source_dir / "statement.csv").write_text(
+        "acct;amount\n230678934;12.00\n", encoding="utf-8"
+    )
+    cinderellasort(str(config_path), dryrun=False)
+    assert (target_dir / "FAW" / "statement.csv").is_file()
 
 
 if __name__ == '__main__':

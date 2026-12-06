@@ -44,11 +44,13 @@ app's Run button, which performs the same sequence.
 3. **JEV classification** — the markup is classified; the `domain`
    answer routes the file to the `+presort\<domain>` staging bowl.
 4. **Eval queue** — anything still unresolved lands in `+domainsort`.
-5. **Eval rescan** — `+domainsort` is re-checked every run: unrouted
-   files are re-evaluated against the current ruleset, rejected files
-   are ledgered and return to `P:\INBOX` (they can never match that
-   domain again). Asserted `<domain>` files are **left untouched** —
-   they are the detailed-filing input, not rescan material.
+5. **Eval rescan** — `+domainsort` is re-checked every run: deterministic
+   crits first (a hit resolves without a model call, ignoring stale
+   `domain:` frontmatter), then the JEV answer for the rest; rejected
+   files are ledgered and return to `P:\INBOX` (they can never match that
+   domain again — another domain can still route them). Asserted
+   `<domain>` files are **left untouched** — they are the detailed-filing
+   input, not rescan material.
 6. **Detail sort** — each `inbox-<domain>.ini` scans its asserted lane
    (`sourcedir = +domainsort\<domain>`) and files matches into
    `<domain>\<detail>` per its `[BOWLS_INBOX]` crits. The app runs this
@@ -107,8 +109,15 @@ markup; commas separate alternatives.
 
 ## Rules of thumb
 
-- `<domain>-negative` is permanent: a file recorded there can never be
-  matched to that domain again — it only moves via a different domain.
+- `<domain>-negative` is permanent: a rejection removes that domain's
+  bowls from crit matching (the next matching domain wins) and vetoes a
+  JEV answer naming it — the file only moves via a different domain.
+- `.csv`/`.txt` sources get a plain `.md` copy as markup — matched by
+  content crits, never JEV-classified, no model cost.
+- Bowl crits also steer the model: they merge into the JEV `[DOMAIN]`
+  criteria at load (filename/content scopes kept), so an identifier
+  written once works for both passes — and the rules dialog drops
+  covered JEV terms on save.
 - An asserted dir (`+domainsort\<domain>`) overrides a stored rejection
   for the same file — last human decision wins.
 - Asserted files are rescan-exempt: the rescan never moves them; the
