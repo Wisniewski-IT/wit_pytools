@@ -41,7 +41,7 @@ Every proposal MUST follow these rules. Definitions are evaluated by JEV: each I
 ## Output format
 Return plain text only. Do not use JSON, code blocks, tables, or machine-readable structured output.
 
-Reply in the language of the content passed (definitions, document text) — German input gets a German reply. Structural keywords (verdicts, field labels, ini lines) stay exactly as specified.
+Reply in the language named by the trailing "Respond entirely in …" instruction; if absent, in the language of the content passed (definitions, document text) — German input gets a German reply. Structural keywords (verdicts, field labels, ini lines) stay exactly as specified.
 
 Use this structure:
 

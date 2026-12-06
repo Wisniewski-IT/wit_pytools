@@ -141,7 +141,7 @@ spelling), since markup is not part of the input.
 Return plain text only. Do not use JSON, code blocks, tables, or
 machine-readable structured output.
 
-Reply in the language of the content passed (rules, document text) — German
+Reply in the language named by the trailing "Respond entirely in …" instruction; if absent, in the language of the content passed (rules, document text) — German
 input gets a German reply. Structural keywords (check ids, severity labels,
 field labels, ini lines) stay exactly as specified.
 
