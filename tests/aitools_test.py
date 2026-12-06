@@ -102,7 +102,7 @@ class FakeStreamResponse:
 
 
 def _sse(payload):
-    return "data: " + json.dumps(payload)
+    return ("data: " + json.dumps(payload)).encode("utf-8")
 
 
 def test_chat_streams_reasoning_to_callback(monkeypatch, api_key):
@@ -125,7 +125,7 @@ def test_chat_streams_reasoning_to_callback(monkeypatch, api_key):
                     }
                 ),
                 _sse({"choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}]}),
-                "data: [DONE]",
+                b"data: [DONE]",
             ]
         ),
     )
@@ -141,7 +141,7 @@ def test_chat_stream_empty_content_raises(monkeypatch, api_key):
             [
                 _sse({"choices": [{"delta": {"reasoning": "only thinking"}}]}),
                 _sse({"choices": [{"delta": {}, "finish_reason": "length"}]}),
-                "data: [DONE]",
+                b"data: [DONE]",
             ]
         ),
     )

@@ -162,11 +162,14 @@ def _stream_chat(
         raise RuntimeError(f"OpenRouter {response.status_code}: {message}")
     parts: List[str] = []
     finish = None
-    for raw in response.iter_lines(decode_unicode=True):
-        if not raw or not raw.startswith("data:"):
+    # bytes, not decode_unicode: event-stream responses often omit a
+    # charset and requests would guess the encoding — json.loads decodes
+    # UTF-8 bytes itself
+    for raw in response.iter_lines():
+        if not raw or not raw.startswith(b"data:"):
             continue
-        data = raw[len("data:"):].strip()
-        if data == "[DONE]":
+        data = raw[len(b"data:"):].strip()
+        if data == b"[DONE]":
             break
         try:
             chunk = json.loads(data)

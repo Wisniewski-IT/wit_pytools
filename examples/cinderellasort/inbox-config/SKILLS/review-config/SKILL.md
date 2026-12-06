@@ -13,7 +13,7 @@ the input — claims must be provable from the configuration alone.
 
 ## Input format
 The input consists of labeled blocks. Blocks may be omitted; audit only what
-is present and say so when a check cannot run for missing input.
+is present.
 
 - `inbox.ini` — `[BOWLS_INBOX]` presort crits, `[JEV]` settings (staging,
   routing_question), `[DOCPREP]` settings (max_pages), `[SETTINGS]`,
@@ -59,6 +59,11 @@ Audit against these mechanics exactly; do not assume friendlier behavior.
    until the file returns to the inbox once.
 10. `ignore_files`/`ignore_dirs` are substring lists: a short token like
     `temp` also ignores `attempt.pdf`.
+11. `inbox-<domain>.ini` bowls only match files already inside that domain —
+    they never decide the domain itself and cannot steal files from other
+    domains. The same crit in two different `inbox-<domain>.ini` files is
+    not a conflict. Domain-level competition happens only between the
+    `+presort\<domain>` bowls in `inbox.ini`.
 11. Bowl crits additionally merge into the JEV `[DOMAIN]` criteria at load —
     an identifier written once in `[BOWLS_INBOX]` already steers the model;
     duplicating it in `jev.ini` (in any spelling) is redundant.
@@ -155,7 +160,6 @@ Overview:
 - Errors: [number]
 - Risks: [number]
 - Redundancies: [number]
-- Checks not runnable for missing input: [ids]
 
 Findings:
 
@@ -178,7 +182,3 @@ Overall recommendation:
 - A crit that is correct but in the wrong file is an error, not a nitpick —
   say which ini it belongs in.
 - Keep ini fixes copy-paste ready: full lines, real paths, no placeholders.
-- Content-side crits cannot be verified against markup — audit them
-  structurally only and say so when a check cannot be fully proven.
-- When the input lacks a file needed for a check, list that check as not
-  runnable — never simulate the missing evidence.
