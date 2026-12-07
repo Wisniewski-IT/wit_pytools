@@ -90,6 +90,83 @@ def test_attribution_headers_from_env(monkeypatch, api_key):
     assert calls[0]["headers"]["X-OpenRouter-Title"] == "witnctools"
 
 
+class FakeStreamResponse:
+    ok = True
+    status_code = 200
+
+    def __init__(self, lines):
+        self._lines = lines
+
+    def iter_lines(self, decode_unicode=False):
+        return iter(self._lines)
+
+
+def _sse(payload):
+    return ("data: " + json.dumps(payload)).encode("utf-8")
+
+
+def test_chat_streams_reasoning_to_callback(monkeypatch, api_key):
+    install_fake_request(
+        monkeypatch,
+        lambda m, u, k: FakeStreamResponse(
+            [
+                _sse({"choices": [{"delta": {"reasoning": "thinking "}}]}),
+                _sse(
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "reasoning_details": [
+                                        {"type": "reasoning.text", "text": "hard"}
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ),
+                _sse({"choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}]}),
+                b"data: [DONE]",
+            ]
+        ),
+    )
+    seen = []
+    assert chat("hi", model="x/y", on_reasoning=seen.append) == "answer"
+    assert "".join(seen) == "thinking hard"
+
+
+def test_chat_stream_empty_content_raises(monkeypatch, api_key):
+    install_fake_request(
+        monkeypatch,
+        lambda m, u, k: FakeStreamResponse(
+            [
+                _sse({"choices": [{"delta": {"reasoning": "only thinking"}}]}),
+                _sse({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                b"data: [DONE]",
+            ]
+        ),
+    )
+    with pytest.raises(RuntimeError, match="Empty chat response.*finish_reason=length"):
+        chat("hi", model="x/y", on_reasoning=lambda t: None)
+
+
+def test_chat_empty_content_raises(monkeypatch, api_key):
+    install_fake_request(
+        monkeypatch,
+        lambda m, u, k: FakeResponse(
+            {
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": None},
+                    }
+                ]
+            }
+        ),
+    )
+    with pytest.raises(RuntimeError, match="Empty chat response.*finish_reason=length"):
+        chat("hi", model="x/y")
+
+
 def test_api_error_is_surfaced(monkeypatch, api_key):
     install_fake_request(
         monkeypatch,

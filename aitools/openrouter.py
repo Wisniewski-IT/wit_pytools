@@ -1,9 +1,10 @@
 """Minimal OpenRouter client built on ``requests``."""
 
 import base64
+import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import requests
 from eliot import log_message
@@ -104,9 +105,15 @@ def chat(
     *,
     system: Optional[str] = None,
     api_key: Optional[str] = None,
+    on_reasoning: Optional[Callable[[str], None]] = None,
     **params: Any,
 ) -> str:
-    """Send a chat completion and return the assistant text."""
+    """Send a chat completion and return the assistant text.
+
+    When ``on_reasoning`` is given the request streams (SSE): reasoning
+    deltas are passed to the callback as they arrive, content deltas are
+    accumulated into the return value.
+    """
     if isinstance(prompt_or_messages, str):
         messages: Messages = [{"role": "user", "content": prompt_or_messages}]
     else:
@@ -116,11 +123,77 @@ def chat(
 
     payload = {"model": _resolve_model(model, "OPENROUTER_MODEL"), "messages": messages}
     payload.update({key: value for key, value in params.items() if value is not None})
+    if on_reasoning is not None:
+        return _stream_chat(payload, on_reasoning, api_key=api_key)
     body = request("chat/completions", payload, timeout=CHAT_TIMEOUT, api_key=api_key)
     try:
-        return body["choices"][0]["message"]["content"]
+        choice = body["choices"][0]
+        content = choice["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"Unexpected chat response: {body}") from exc
+    if not content:
+        # providers sometimes answer 200 with null content (length cutoff,
+        # reasoning-only reply, content filter) — surface the cause instead
+        # of returning None
+        finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+        raise RuntimeError(
+            f"Empty chat response (finish_reason={finish}): {str(body)[:2000]}"
+        )
+    return content
+
+
+def _stream_chat(
+    payload: Dict[str, Any],
+    on_reasoning: Callable[[str], None],
+    api_key: Optional[str] = None,
+) -> str:
+    """SSE variant of ``chat``: reasoning deltas -> callback, content -> return."""
+    response = requests.request(
+        "POST",
+        f"{BASE_URL}/chat/completions",
+        headers=_headers(api_key),
+        json={**payload, "stream": True},
+        timeout=CHAT_TIMEOUT,
+        stream=True,
+    )
+    if not response.ok:
+        message = _error_message(response)
+        log_message(f"OpenRouter error {response.status_code}: {message}", level="ERROR")
+        raise RuntimeError(f"OpenRouter {response.status_code}: {message}")
+    parts: List[str] = []
+    finish = None
+    # bytes, not decode_unicode: event-stream responses often omit a
+    # charset and requests would guess the encoding — json.loads decodes
+    # UTF-8 bytes itself
+    for raw in response.iter_lines():
+        if not raw or not raw.startswith(b"data:"):
+            continue
+        data = raw[len(b"data:"):].strip()
+        if data == b"[DONE]":
+            break
+        try:
+            chunk = json.loads(data)
+        except ValueError:
+            continue
+        for choice in chunk.get("choices") or []:
+            finish = choice.get("finish_reason") or finish
+            delta = choice.get("delta") or {}
+            # a chunk may carry the same reasoning in `reasoning` AND
+            # `reasoning_details` — emit one source only or the text
+            # interleaves into a double image
+            reasoning = delta.get("reasoning")
+            if reasoning:
+                on_reasoning(reasoning)
+            else:
+                for detail in delta.get("reasoning_details") or []:
+                    if detail.get("type") == "reasoning.text" and detail.get("text"):
+                        on_reasoning(detail["text"])
+            if delta.get("content"):
+                parts.append(delta["content"])
+    content = "".join(parts)
+    if not content:
+        raise RuntimeError(f"Empty chat response (finish_reason={finish})")
+    return content
 
 
 def decide(
