@@ -144,6 +144,50 @@ def test_harvest_failing_call_warns_and_continues():
     assert c["shared idea"]["seeds"] == {"b"}
 
 
+def test_harvest_credit_error_disables_serper_for_run():
+    class Broke(FakeSerper):
+        def autocomplete(self, q, gl, hl):
+            self.calls += 1
+            if q == "a":
+                raise RuntimeError(
+                    "Serper /autocomplete HTTP 400: Not enough credits")
+            return super().autocomplete(q, gl, hl)
+
+        def search(self, q, gl, hl, num):
+            self.calls += 1
+            return super().search(q, gl, hl, num)
+
+    seeds = [{"kw": "a", "kind": "pillar"}, {"kw": "b", "kind": "extra"}]
+    client = Broke()
+    c, _paa, serp, warnings = kr.harvest(seeds, client, "de", "de", 5)
+    # seed "a" hit the credit wall on autocomplete; "b" made zero API calls
+    assert client.calls == 1
+    assert serp == {"a": [], "b": []}
+    assert c["b"]["sources"] == {"seed"}
+    assert any("out of credits" in w for w in warnings)
+
+
+def test_harvest_use_serper_false_skips_client():
+    client = FakeSerper()
+    seeds = [{"kw": "a", "kind": "pillar"}, {"kw": "b", "kind": "extra"}]
+    c, paa, serp, warnings = kr.harvest(
+        seeds, client, "de", "de", 5, use_serper=False)
+    assert client.calls == 0
+    assert warnings == []
+    assert paa == []
+    assert all(v == [] for v in serp.values())
+    assert set(c) == {"a", "b"}
+
+
+def test_research_use_serper_false(tmp_path):
+    doc = tmp_path / "SEO_Produkt_x.md"
+    doc.write_text(DOC, encoding="utf-8")
+    client = FakeSerper()
+    summary = kr.research(doc, client, use_serper=False)
+    assert client.calls == 0
+    assert summary["candidates"] > 0  # seeds still land in the report
+
+
 # --- intent -----------------------------------------------------------------
 
 @pytest.mark.parametrize("kw,expected", [
