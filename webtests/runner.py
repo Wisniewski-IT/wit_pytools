@@ -4,6 +4,7 @@ import os
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 
 
 class ToolMissingError(RuntimeError):
@@ -20,6 +21,48 @@ def find_npx():
     return path
 
 
+def _shim_names():
+    return ["sitespeed.io.cmd", "sitespeed.io"] if os.name == "nt" else ["sitespeed.io"]
+
+
+def _npx_bin_dirs():
+    """node_modules/.bin dirs inside the npx download cache."""
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) / "npm-cache" / "_npx" if local else None
+    else:
+        base = Path.home() / ".npm" / "_npx"
+    if not base or not base.is_dir():
+        return []
+    return sorted(base.glob("*/node_modules/.bin"))
+
+
+def find_sitespeed():
+    """Locate a runnable sitespeed.io shim, or None to fall back to npx.
+
+    npm exec on some Windows setups fails to spawn package bins and tries
+    to open the POSIX shim instead; calling the .cmd shim directly avoids
+    that. Order: global PATH install, then newest npx-cache shim.
+    """
+    for name in _shim_names():
+        path = shutil.which(name)
+        if path:
+            return [path]
+    best = None
+    for bin_dir in _npx_bin_dirs():
+        for name in _shim_names():
+            shim = bin_dir / name
+            if not shim.exists():
+                continue
+            if os.name != "nt" and not os.access(shim, os.X_OK):
+                continue
+            if best is None or shim.stat().st_mtime > best.stat().st_mtime:
+                best = shim
+    if best is not None:
+        return [str(best)]
+    return None
+
+
 def _quote_arg(arg):
     """Quote one argument for cmd.exe when it contains metacharacters."""
     arg = str(arg)
@@ -31,7 +74,7 @@ def _quote_arg(arg):
 
 
 def build_sitespeed_command(
-    npx,
+    prefix,
     urls_file,
     output_dir,
     *,
@@ -40,10 +83,13 @@ def build_sitespeed_command(
     engine,
     browser="chrome",
 ):
-    """sitespeed.io command: throttled, repeated, with video."""
+    """sitespeed.io command: throttled, repeated, with video.
+
+    ``prefix`` is the argv prefix that invokes sitespeed.io, e.g.
+    ``["npx", "sitespeed.io"]`` or ``["sitespeed.io.cmd"]``.
+    """
     return [
-        npx,
-        "sitespeed.io",
+        *prefix,
         str(urls_file),
         "--browsertime.iterations",
         str(runs),

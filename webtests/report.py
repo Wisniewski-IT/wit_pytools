@@ -180,3 +180,88 @@ def compare_summaries(summary_a, summary_b):
 def load_summary(path):
     """Load a summary.json file."""
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def aggregate_runs(results_dir):
+    """Aggregate every <results_dir>/<label>/summary.json into root files.
+
+    Returns the aggregate dict. Writes ``summary.md`` and ``summary.json``
+    into ``results_dir`` itself: one column per run label plus an average
+    across all runs, so consecutive runs can be compared.
+    """
+    results_dir = Path(results_dir)
+    runs = []
+    for path in results_dir.glob("*/summary.json"):
+        try:
+            summary = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        runs.append(
+            {
+                "label": summary.get("label") or path.parent.name,
+                "generated": summary.get("generated", ""),
+                "summary": summary,
+            }
+        )
+    runs.sort(key=lambda run: (run["generated"], run["label"]))
+
+    # union of pages in first-seen order
+    pages = {}
+    for run in runs:
+        for slug, page in run["summary"].get("pages", {}).items():
+            entry = pages.setdefault(slug, {"url": page.get("url", ""), "runs": {}})
+            entry["runs"][run["label"]] = page.get("metrics", {})
+
+    aggregate_pages = {}
+    for slug, entry in pages.items():
+        metrics = {}
+        for metric in METRIC_ORDER:
+            per_run = {
+                label: m[metric]["median"]
+                for label, m in entry["runs"].items()
+                if metric in m and "median" in m[metric]
+            }
+            if per_run:
+                metrics[metric] = {
+                    "runs": per_run,
+                    "avg": sum(per_run.values()) / len(per_run),
+                }
+        aggregate_pages[slug] = {"url": entry["url"], "metrics": metrics}
+
+    aggregate = {
+        "results_dir": str(results_dir),
+        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "runs": [{"label": r["label"], "generated": r["generated"]} for r in runs],
+        "pages": aggregate_pages,
+    }
+
+    labels = [r["label"] for r in runs]
+    lines = [
+        "# Web test aggregate",
+        "",
+        f"- results_dir: `{results_dir}`",
+        f"- generated: {aggregate['generated']}",
+        f"- runs ({len(labels)}): {', '.join(labels) if labels else '-'}",
+        "",
+        "| page | metric | " + " | ".join(labels + ["avg"]) + " |",
+        "|" + "---|" * (len(labels) + 3),
+    ]
+    for slug, page in aggregate_pages.items():
+        for metric in METRIC_ORDER:
+            entry = page["metrics"].get(metric)
+            if not entry:
+                continue
+            cells = [slug, metric]
+            for label in labels:
+                value = entry["runs"].get(label)
+                cells.append(_format_value(metric, value) if value is not None else "-")
+            cells.append(_format_value(metric, entry["avg"]))
+            lines.append("| " + " | ".join(cells) + " |")
+    markdown = "\n".join(lines) + "\n"
+
+    results_dir.mkdir(parents=True, exist_ok=True)
+    (results_dir / "summary.json").write_text(
+        json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
+    )
+    (results_dir / "summary.md").write_text(markdown, encoding="utf-8")
+    return aggregate

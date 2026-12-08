@@ -9,7 +9,11 @@ Lab results are for diagnosis and regression detection only — real-user
 
 ## Prerequisites
 
-- Node.js LTS (`npx` on PATH); Chrome for Testing is used by default.
+- Node.js LTS (`npx` on PATH for Lighthouse); Chrome for Testing is used
+  by default. `sitespeed.io` is resolved via a `sitespeed.io` shim on
+  PATH (e.g. after `npm i -g sitespeed.io`) or the newest npx-cache
+  install — `npx` is only a last resort because `npm exec` can fail to
+  spawn package bins on Windows and opens the POSIX shim instead.
 - The site reachable at `BASE_URL`.
 - The `throttle` connectivity engine (default) applies packet-level
   throttling via Linux `tc`/NET_ADMIN — run on the Linux host (or inside
@@ -60,10 +64,17 @@ perf-results/baseline/
   lighthouse/         one JSON report per URL per run
   summary.json        per-page medians over all lighthouse runs
   summary.md          same as a markdown table
+
+perf-results/         <- results root
+  summary.md          aggregate across ALL run folders: one column per
+  summary.json        label plus an avg column; regenerated after every run
 ```
 
 `compare` prints a markdown table of medians and percentage deltas between
-two result folders.
+two result folders. `aggregate <results-dir>` rebuilds the cross-run
+`summary.md`/`summary.json` at the results root without running tests —
+one column per run label plus an average, so consecutive runs can be
+compared at a glance.
 
 ### Options
 
@@ -76,6 +87,9 @@ two result folders.
 - `--chrome-flags` — default `--headless=new`; add `--no-sandbox` when
   running as root inside a container.
 - `--skip-sitespeed` / `--skip-lighthouse` — run only one tool.
+- `--skip-preflight` — skip the URL probe (default: each URL is fetched
+  once first; unreachable ones are skipped with a warning so a single
+  bad URL cannot waste a run).
 - `--dry-run` — print the commands without executing them.
 
 ## Metrics recorded
@@ -92,6 +106,8 @@ video and visual metrics (SpeedIndex, VisualComplete) under `sitespeed/`.
    between before/after runs.
 4. Do not compare Lighthouse results across different machines.
 5. If results are noisy, increase `--runs` or isolate the server.
+6. A failing Lighthouse audit for one URL is skipped with a warning —
+   check `summary.json` for pages with `runs: 0`.
 
 ## Python API
 

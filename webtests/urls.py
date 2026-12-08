@@ -1,6 +1,9 @@
 """URL list handling for web performance tests."""
 
 import re
+import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -39,3 +42,24 @@ def url_slug(url, max_length=60):
     """Deterministic filesystem-safe slug for a URL."""
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", url).strip("_")
     return (slug[:max_length].strip("_")) or "index"
+
+
+def check_urls(urls, timeout=10):
+    """Probe each URL; return (reachable, unreachable).
+
+    Redirects are followed; the final HTTP status decides. Unreachable
+    entries are reported on stderr so they can be fixed before a run.
+    """
+    reachable, unreachable = [], []
+    for url in urls:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                response.read(1)
+            reachable.append(url)
+        except urllib.error.HTTPError as error:
+            unreachable.append((url, error.code))
+        except (urllib.error.URLError, OSError) as error:
+            unreachable.append((url, getattr(error, "reason", error)))
+    for url, reason in unreachable:
+        print(f"warning: skipping {url} (preflight: {reason})", file=sys.stderr)
+    return reachable, unreachable
