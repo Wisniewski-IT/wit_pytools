@@ -151,6 +151,10 @@ def build_parser():
                          help="Skip Search Console and GA4 enrichment")
     harvest.add_argument("--dry-run", action="store_true",
                          help="Parse and list seeds only, no API calls")
+    harvest.add_argument("--serper", action=argparse.BooleanOptionalAction,
+                         default=True,
+                         help="Query Serper.dev (default: on; "
+                              "--no-serper skips all Serper calls)")
     harvest.add_argument("--verbose", "-v", action="store_true")
 
     return parser
@@ -254,7 +258,8 @@ def _run_keywords(args):
             _print({"product": parsed["product"], "topic": parsed["topic"],
                     "seeds": seeds})
             return 0
-        client = keyword_research.Serper(load_serper_settings()["api_key"])
+        client = (keyword_research.Serper(load_serper_settings()["api_key"])
+                  if args.serper else None)
         gsc_rows, ga_pages, gsc_meta, ga_meta, fetch_warnings = \
             _fetch_google_data(args)
         summary = keyword_research.research(
@@ -263,7 +268,7 @@ def _run_keywords(args):
             verbose=args.verbose,
             gsc_rows=gsc_rows, ga_pages=ga_pages,
             gsc_meta=gsc_meta, ga_meta=ga_meta,
-            extra_warnings=fetch_warnings,
+            extra_warnings=fetch_warnings, use_serper=args.serper,
         )
         _print(summary)
     return 0

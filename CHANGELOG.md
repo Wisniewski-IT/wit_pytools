@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- `webtests` package: local page-speed measurement via sitespeed.io and
+  Lighthouse (`python -m wit_pytools.webtests run|compare`) with
+  versioned result folders, per-page metric medians and run comparison;
+  `runners/webtests_runner.bat` batch wrapper.
+
 ### Fixed
 
 - `payloadtools theme` appends generated font-face and `--font-var` CSS

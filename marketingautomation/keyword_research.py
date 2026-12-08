@@ -193,8 +193,18 @@ class Serper:
 # -- harvest + merge ----------------------------------------------------------
 
 
-def harvest(seeds, client, gl, hl, num, verbose=False):
+def _credit_exhausted(exc):
+    """True when Serper reports an empty credit balance."""
+    return "not enough credits" in str(exc).lower()
+
+
+def harvest(seeds, client, gl, hl, num, verbose=False, use_serper=True):
     """Run autocomplete + search per seed.
+
+    use_serper=False skips all Serper calls (seed-only candidates, e.g.
+    ``--no-serper``). A "Not enough credits" response disables Serper for
+    the remaining seeds of the run — the balance is account-wide, further
+    calls cannot succeed.
 
     Returns (candidates, paa, serp, warnings):
     - candidates: {normalized kw: {"kw", "sources": set, "seeds": set}}
@@ -208,6 +218,7 @@ def harvest(seeds, client, gl, hl, num, verbose=False):
     paa_seen = set()
     serp = {}
     warnings = []
+    serper_ok = use_serper
 
     for seed in seeds:
         q = seed["kw"]
@@ -223,15 +234,27 @@ def harvest(seeds, client, gl, hl, num, verbose=False):
         if verbose:
             print(f"seed {q!r} ({seed['kind']})")
         add(q, "seed")
+        if not serper_ok:
+            serp[q] = []
+            continue
         try:
             for v in client.autocomplete(q, gl, hl):
                 add(v, "autocomplete")
         except Exception as e:
             warnings.append(f"autocomplete {q!r}: {e}")
+            if _credit_exhausted(e):
+                serper_ok = False
+                warnings.append("serper out of credits — skipping remaining Serper calls")
+        if not serper_ok:
+            serp[q] = []
+            continue
         try:
             result = client.search(q, gl, hl, num)
         except Exception as e:
             warnings.append(f"search {q!r}: {e}")
+            if _credit_exhausted(e):
+                serper_ok = False
+                warnings.append("serper out of credits — skipping remaining Serper calls")
             result = {"related": [], "paa": [], "organic": []}
         for v in result["related"]:
             add(v, "related")
@@ -434,7 +457,7 @@ def prepare(product_doc, extra=None, max_seeds=12):
 
 
 def research(product_doc, client, *, extra=None, max_seeds=12, gl="de", hl="de",
-             num=5, out_dir=None, verbose=False,
+             num=5, out_dir=None, verbose=False, use_serper=True,
              gsc_rows=None, ga_pages=None, gsc_meta=None, ga_meta=None,
              extra_warnings=None):
     """Full pipeline: parse -> seeds -> harvest -> write report + SerpBear CSV.
@@ -449,7 +472,8 @@ def research(product_doc, client, *, extra=None, max_seeds=12, gl="de", hl="de",
     """
     product_doc = Path(product_doc)
     parsed, seeds = prepare(product_doc, extra=extra, max_seeds=max_seeds)
-    candidates, paa, serp, warnings = harvest(seeds, client, gl, hl, num, verbose)
+    candidates, paa, serp, warnings = harvest(
+        seeds, client, gl, hl, num, verbose, use_serper=use_serper)
     warnings = list(extra_warnings or ()) + warnings
     if gsc_rows:
         merge_gsc_candidates(candidates, gsc_rows)
@@ -459,7 +483,7 @@ def research(product_doc, client, *, extra=None, max_seeds=12, gl="de", hl="de",
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = date.today().isoformat()
     meta = {"date": stamp, "gl": gl, "hl": hl,
-            "calls": client.calls, "doc": product_doc.name, "tag": tag,
+            "calls": getattr(client, "calls", 0), "doc": product_doc.name, "tag": tag,
             "csv_name": f"serpbear-keywords-{stamp}.csv.md", "warnings": warnings}
     if gsc_meta:
         meta["gsc"] = gsc_meta
@@ -476,6 +500,6 @@ def research(product_doc, client, *, extra=None, max_seeds=12, gl="de", hl="de",
 
     return {"parsed": parsed, "seeds": seeds, "warnings": warnings,
             "candidates": len(candidates), "paa": len(paa),
-            "api_calls": client.calls, "tag": tag,
+            "api_calls": getattr(client, "calls", 0), "tag": tag,
             "gsc_rows": len(gsc_rows or ()), "ga_pages": len(ga_pages or ()),
             "report": str(md_path), "csv": str(csv_path)}

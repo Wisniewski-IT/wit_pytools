@@ -31,7 +31,7 @@ python -m pytest
 | `cinderellasort/`, `csvtools/`, `davtools/`, `documenttools/` | File sorting, CSV, DAV, and document tools |
 | `filetools/`, `imgtools/`, `jsontools/`, `mappingtools/`, `xlstools/` | File, image, JSON, mapping, and spreadsheet tools |
 | `itsaplantools/`, `mailtools/`, `matrixtools/`, `migrationtools/` | Platform, mail, Matrix, and migration integrations |
-| `marketingautomation/`, `payloadtools/`, `scrapetools/`, `webtools/`, `ytdlptools/` | Marketing, CMS, scraping, browser, and media-download tools |
+| `marketingautomation/`, `payloadtools/`, `scrapetools/`, `webtools/`, `webtests/`, `ytdlptools/` | Marketing, CMS, scraping, browser, web-performance and media-download tools |
 | `examples/`, `runners/` | Example inputs and command runners |
 | `scripts/`, `tests/` | Repository automation and pytest suites/fixtures |
 | `knowledge/`, `locale/` | Durable repository knowledge and translations |
