@@ -235,3 +235,5 @@ Thumbs.db
 
 # Windows files
 *.lnk
+# webtests measurement artifacts (raw lighthouse/sitespeed output)
+perf-results/
