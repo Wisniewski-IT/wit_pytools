@@ -185,7 +185,9 @@ top-landing-pages section into the report. Output: a
 `keywords-research-<date>.md` report and a SerpBear
 `keyword,tags` CSV next to the product doc. `--no-google` skips the
 enrichment, `--days` sets the lookback window (default 90, ending 3 days
-before today).
+before today), `--no-serper` (or `--serper false`) skips all Serper calls —
+useful when the account is out of credits; a "Not enough credits" response
+automatically disables Serper for the remaining seeds of the run.
 
 Domain properties are normalized with `util.normalize_domain()` —
 `https://www.example.com/path` becomes `example.com` and the Search
