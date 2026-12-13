@@ -18,8 +18,10 @@ $ErrorActionPreference = 'Stop'
 $repo = git rev-parse --show-toplevel
 Push-Location $repo
 try {
-    $tpl = Join-Path $repo '+wit/common/templates/common'
-    if (-not (Test-Path $tpl)) { throw "template tree not found at $tpl - is +wit checked out?" }
+    $wit = Join-Path $repo '+wit'
+    if (-not (Test-Path $wit)) { $wit = Join-Path (Join-Path $repo '..') '+wit' }
+    $tpl = Join-Path $wit 'common/templates/common'
+    if (-not (Test-Path $tpl)) { throw "template tree not found at $tpl - is +wit checked out in this repo or its parent?" }
 
     $targets = @('.github/workflows', 'scripts', '.gitattributes', '.devin', '.gitlab-ci.yml')
     $changed = @()

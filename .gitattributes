@@ -7,3 +7,10 @@
 # append-only - add rows, never edit or reorder another persona's rows
 # (convention: +wit/common/conventions/coordination.md).
 +team/+coordination/*.md merge=union
+
+# Shell scripts must keep LF endings - a CRLF checkout breaks the shebang.
+*.sh text eol=lf
+
+# skills-lock.json is compared byte-wise by sync-agent-skills.sh --check;
+# a CRLF checkout reports phantom skills drift.
+skills-lock.json text eol=lf
