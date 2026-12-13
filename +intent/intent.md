@@ -26,9 +26,9 @@ fixtures.
 
 - In scope: reusable Python tools, their command-line runners, repository
   scripts, tests, and test fixtures.
-- Out of scope: shared WIT conventions and agent skills, which are maintained
-  in the `+wit` submodule; live project data and environment-specific
-  credentials.
+- Out of scope: shared WIT conventions and agent skills, which are supplied
+  by the consuming repository's `+wit` instance; live project data and
+  environment-specific credentials.
 
 ## Tests and verification
 

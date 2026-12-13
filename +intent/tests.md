@@ -14,9 +14,10 @@ lint:   npx markdownlint-cli2 "**/*.md"
 
 ### A01 Repository structure
 
-- `python scripts/check-repo-structure.py . --remote --skills-check` exits
-  successfully.
-- The `+wit` submodule pin is present on its upstream and tracks `main`.
+- In a consuming repository checkout, `python scripts/check-repo-structure.py . --remote --skills-check`
+  exits successfully using the parent `../+wit` inventory and skill source.
+- `.gitmodules` is absent or contains no `+wit` entry; `wit_pytools` is
+  consumed only as a submodule and does not pin its own `+wit` instance.
 
 ### A02 Test suite
 
