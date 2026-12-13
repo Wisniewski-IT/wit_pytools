@@ -120,7 +120,12 @@ structure-check:
     - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger"
       when: manual
   script:
-    - python3 scripts/check-repo-structure.py . --remote --skills-check
+    - |
+      if [ ! -f "+wit/common/repo-inventory.json" ] && [ ! -f "../+wit/common/repo-inventory.json" ]; then
+        echo "standalone checkout without parent +wit - skipping structure check"
+      else
+        python3 scripts/check-repo-structure.py . --remote --skills-check
+      fi
 
 persona-to-wip:
   # Fast-forwards wip to a persona branch on every persona push (ff-only:
@@ -273,7 +278,7 @@ tasks-archive:
   script:
     - git checkout -B wip origin/wip
     - |
-      if [ -d "+wit/agents/skills" ]; then
+      if [ -d "+wit/agents/skills" ] || [ -d "../+wit/agents/skills" ]; then
         bash scripts/sync-agent-skills.sh sync
       fi
     - python scripts/archive-done-tasks.py

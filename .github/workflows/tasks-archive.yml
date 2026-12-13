@@ -48,7 +48,7 @@ jobs:
             scripts
       - name: Sync agent skills
         run: |
-          if [ -d "+wit/agents/skills" ]; then
+          if [ -d "+wit/agents/skills" ] || [ -d "../+wit/agents/skills" ]; then
             bash scripts/sync-agent-skills.sh sync
           fi
       - name: Archive done tasks (script from main, not wip)
