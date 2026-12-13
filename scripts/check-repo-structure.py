@@ -3,7 +3,7 @@
 
 Usage:
   check-repo-structure.py [repo-root] [--inventory PATH] [--name NAME]
-                          [--remote] [--skills-check]
+                          [--remote] [--skills-check | --skills-lock-check]
 """
 import argparse, json, os, shutil, subprocess, sys
 
@@ -27,10 +27,21 @@ def main():
     ap.add_argument('--inventory')
     ap.add_argument('--name')
     ap.add_argument('--remote', action='store_true')
-    ap.add_argument('--skills-check', action='store_true')
+    skills = ap.add_mutually_exclusive_group()
+    skills.add_argument('--skills-check', action='store_true', help='check the lock and installed skills')
+    skills.add_argument('--skills-lock-check', action='store_true', help='check the lock without installed skills')
     a = ap.parse_args()
     root = os.path.abspath(a.root)
-    inv = a.inventory or ('+wit/common/repo-inventory.json' if exists(root, '+wit/common/repo-inventory.json') else 'common/repo-inventory.json')
+    if a.inventory:
+        inv = a.inventory
+    elif exists(root, '+wit/common/repo-inventory.json'):
+        inv = '+wit/common/repo-inventory.json'
+    elif exists(root, 'common/repo-inventory.json'):
+        inv = 'common/repo-inventory.json'
+    elif exists(root, '../+wit/common/repo-inventory.json'):
+        inv = '../+wit/common/repo-inventory.json'
+    else:
+        inv = '+wit/common/repo-inventory.json'
     inv_path = os.path.join(root, inv)
     if not os.path.isfile(inv_path):
         print(f'inventory not found: {inv}', file=sys.stderr); return 2
@@ -65,14 +76,22 @@ def main():
         for b in ('main', 'work', 'wip'):
             r = run(root, 'git', 'ls-remote', '--heads', 'origin', f'refs/heads/{b}')
             if r.returncode != 0 or not r.stdout.strip(): errors.append(f'missing remote branch: {b}')
-    if a.skills_check or entry.get('skills_check'):
+    if a.skills_check or a.skills_lock_check or entry.get('skills_check'):
         script = os.path.join(root, '+wit/common/templates/common/scripts/sync-agent-skills.sh')
         if not os.path.isfile(script): script = os.path.join(root, 'scripts/sync-agent-skills.sh')
         if not os.path.isfile(script): errors.append('missing scripts/sync-agent-skills.sh')
         else:
-            r = run(root, shutil.which('bash') or 'bash', script, '--check')
+            mode = '--check-lock' if a.skills_lock_check else '--check'
+            r = run(root, shutil.which('bash') or 'bash', script, mode)
             if r.returncode != 0:
                 errors.append('agent skills drift:\n' + (r.stdout + r.stderr).strip())
+    if entry.get('lfs_check', True):
+        r = run(root, 'git', 'lfs', 'version')
+        if r.returncode != 0:
+            errors.append('git-lfs not installed or not working (git lfs version failed)')
+        ga = os.path.join(root, '.gitattributes')
+        if not os.path.isfile(ga) or 'filter=lfs' not in open(ga, encoding='utf-8', errors='ignore').read():
+            errors.append('.gitattributes missing Git LFS filter patterns (wit-common D53, design/conventions/assets.md)')
     for e in errors: print(e)
     if errors: return 1
     print('structure ok')

@@ -11,3 +11,5 @@
   `31225f7d6bef4da1f245bb0057b3cfd3b8f6b2fd`, `2026-11-21`). The pin is
   recorded by the repository initialization commit
   `7311bcd5fdbf0a145b705197afacc39fe2164a85`.
+
+- **D02 (2026-12-13): `wit_pytools` is a submodule-only library repository and does not carry its own `+wit` submodule.** Shared WIT guidance, agent skills and the repository inventory are resolved from the consuming repository's `+wit` instance (`../+wit` in the normal layout); standalone checkouts are unsupported for WIT automation, and standalone CI skips checks that require that parent context. Alternatives considered: keeping a nested pinned `+wit` (rejected — duplicate pins drift and cannot be committed through the consuming repository); removing the dependent automation (rejected — the owner chose to keep it backed by the parent `+wit`). Reason: owner decision in the arr review session. (Recorded by Devin interactive session.)

@@ -6,9 +6,12 @@ package-specific intent file.
 
 ## WIT guidance
 
-Before making changes, read the shared WIT development guidance in `+wit/`.
-Start with `+wit/development/README.md` and `+wit/development/AGENTS.md`, then
-read the relevant convention or best-practice files.
+`wit_pytools` is consumed only as a submodule and does not carry its own
+`+wit` instance. Before making changes, read the shared WIT development
+guidance in the consuming repository's `+wit/` (normally `../+wit` from this
+checkout). Start with `+wit/development/README.md` and
+`+wit/development/AGENTS.md`, then read the relevant convention or
+best-practice files.
 
 ## Getting started
 
@@ -24,7 +27,7 @@ python -m pytest
 |------|---------|
 | `+intent/` | Repository purpose and acceptance criteria |
 | `+team/` | Team task files and local handoff notes |
-| `+wit/` | Shared WIT definitions and templates |
+| `../+wit/` | Shared WIT definitions and templates, supplied by the consuming repository |
 | `.agents/`, `.devin/` | Synced agent skills and session hooks |
 | `.github/`, `.vscode/` | CI workflows and editor configuration |
 | `aitools/`, `anonymization/`, `audiotools/`, `aufmass/` | AI, anonymization, audio, and measurement tools |
@@ -41,5 +44,6 @@ python -m pytest
 
 ## Repository setup
 
-Branches (`main`, `work`, `wip`, one per persona) and submodules follow
-`+wit/common/conventions/repo-setup.md`.
+Branches (`main`, `work`, `wip`, one per persona) follow the consuming
+repository's `+wit/common/conventions/repo-setup.md`. The repository itself
+has no submodules; shared WIT content is resolved from the parent checkout.
