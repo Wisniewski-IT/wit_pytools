@@ -24,6 +24,13 @@ lint:   npx markdownlint-cli2 "**/*.md"
 - `python -m pytest` discovers and passes the repository's test suites under
   `tests/`.
 
+### A03 Secret scanning
+
+- `bash scripts/scan-secrets.sh history` scans the full git history with the pinned, checksum-verified Betterleaks release and exits nonzero on any unignored finding.
+- The WIT pre-commit hook scans the staged diff; `bash scripts/install-hooks.sh` installs it without overwriting a non-WIT-managed hook.
+- The GitHub `secret-scan` workflow runs the full-history scan on every push.
+- `.betterleaksignore` contains only reviewed commit-specific fingerprints for intentional local/test findings; raw scan reports are not committed.
+
 ## Not tested
 
 - Live behavior of external APIs and services is not a root-level acceptance

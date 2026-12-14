@@ -42,6 +42,24 @@ python -m pytest
 | `thraell/` | Thraell initialization files |
 | Root `*.py` modules | Shared helpers and legacy tool entry points |
 
+## Secret scanning
+
+This repository scans commits with the pinned, checksum-verified
+Betterleaks v1.10.1 release.
+
+```sh
+bash scripts/install-hooks.sh          # install the pre-commit hook once per clone
+bash scripts/scan-secrets.sh staged    # scan staged changes
+bash scripts/scan-secrets.sh history   # scan full git history
+```
+
+GitHub runs the same full-history scan on every push through
+`.github/workflows/secret-scan.yml`. Use scanner-recognized placeholder
+values for examples and local test fixtures. `.betterleaksignore` is only
+for reviewed commit-specific fingerprints of intentional local/test
+findings; real credentials must be rotated, not ignored. Never commit raw
+scan reports because they contain matched values.
+
 ## Repository setup
 
 Branches (`main`, `work`, `wip`, one per persona) follow the consuming

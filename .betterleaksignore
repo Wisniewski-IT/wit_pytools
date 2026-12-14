@@ -1,0 +1,6 @@
+# Reviewed commit-specific Betterleaks fingerprints for intentional local/test findings.
+# New occurrences at different commits, paths or lines are still reported.
+# Do not add entries for real credentials; rotate them instead.
+4bcba2a399e81b71e7bd84a91db4803512f5c4ba:tests/matrixtools_test.py:generic-password:50
+b99a7718f0015f978378731eeaaceb314b07dd50:tests/archivetools/packed.txt:generic-password:3
+d0ed4890a5e9590d3433938c805e949f808a6d43:nextcloud_flow_setup_guide.md:generic-password:119
