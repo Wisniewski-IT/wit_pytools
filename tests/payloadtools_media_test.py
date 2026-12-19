@@ -41,12 +41,26 @@ def test_upload_new_image():
 def test_dedup_existing_source_hash():
     config, entry = _entry("kategorie_products/prod_webtext_locked.md")
     digest = sha256_file(REPO / "kategorie_products" / "img" / "pic.png")
-    client = FakeClient(media={digest: {"id": "existing-9"}})
+    client = FakeClient(media={digest: {"id": "existing-9", "sourceRepo": "witrepo"}})
     text = entry.path.read_text(encoding="utf-8")
     rewritten, uploads = rewrite_image_refs(text, entry, config, client)
     assert uploads == 0
     assert client.uploads == []
     assert "![media:existing-9]()" in rewritten
+
+
+def test_dedup_ignores_same_hash_from_another_source_repo():
+    config, entry = _entry("kategorie_products/prod_webtext_locked.md")
+    digest = sha256_file(REPO / "kategorie_products" / "img" / "pic.png")
+    client = FakeClient(media={
+        digest: {"id": "foreign-1", "sourceRepo": "otherrepo"},
+    })
+    text = entry.path.read_text(encoding="utf-8")
+    rewritten, uploads = rewrite_image_refs(text, entry, config, client)
+    assert uploads == 1
+    assert client.uploads[0]["source_hash"] == digest
+    assert "![media:media-1]()" in rewritten
+    assert "foreign-1" not in rewritten
 
 
 def test_dedup_across_files_same_run():
@@ -57,6 +71,39 @@ def test_dedup_across_files_same_run():
     rewritten, uploads = rewrite_image_refs(text, entry, config, client)
     assert uploads == 0
     assert "![media:media-1]()" in rewritten
+
+
+def test_renamed_unchanged_image_reuses_doc_and_updates_provenance():
+    config, entry = _entry("kategorie_products/prod_webtext_locked.md")
+    digest = sha256_file(REPO / "kategorie_products" / "img" / "pic.png")
+    client = FakeClient(media={
+        digest: {"id": "existing-9", "sourceRepo": "witrepo",
+                 "sourcePath": "media/renamed-away.png"},
+    })
+    rewritten, uploads = rewrite_image_refs(
+        "![pic](img/pic.png)", entry, config, client
+    )
+    assert uploads == 0
+    assert "![media:existing-9]()" in rewritten
+    assert client.updated == [
+        ("media", "existing-9",
+         {"sourcePath": "kategorie_products/img/pic.png"})
+    ]
+
+
+def test_duplicate_image_path_reuses_doc_without_rewriting_live_provenance():
+    config, entry = _entry("plain_webtext.md")
+    digest = sha256_file(REPO / "media" / "shared.png")
+    client = FakeClient(media={
+        digest: {"id": "existing-9", "sourceRepo": "witrepo",
+                 "sourcePath": "kategorie_products/img/pic.png"},
+    })
+    rewritten, uploads = rewrite_image_refs(
+        "![shared](media/shared.png)", entry, config, client
+    )
+    assert uploads == 0
+    assert "![media:existing-9]()" in rewritten
+    assert client.updated == []
 
 
 def test_dry_run_uses_hash_placeholder():
@@ -201,9 +248,161 @@ def test_missing_image_raises():
         rewrite_image_refs(text, entry, config, FakeClient())
 
 
-def test_external_and_placeholder_refs_untouched():
+def test_external_image_refs_are_rejected_with_file_and_line():
     config, entry = _entry("plain_webtext.md")
-    text = "![a](https://x/y.png)\n\n![media:abc]()\n"
+    with pytest.raises(ValueError, match=r"plain_webtext\.md:1: external"):
+        rewrite_image_refs(
+            "![a](https://x/y.png)\n", entry, config, FakeClient()
+        )
+
+
+def test_numeric_media_placeholder_untouched():
+    config, entry = _entry("plain_webtext.md")
+    text = "![media:123]()\n"
+    rewritten, uploads = rewrite_image_refs(
+        text, entry, config, FakeClient()
+    )
+    assert rewritten == text
+    assert uploads == 0
+
+
+def test_non_local_image_schemes_are_rejected():
+    config, entry = _entry("plain_webtext.md")
+    for scheme in ("data:image/png;base64,x", "blob:https://x/y", "//x/y.png"):
+        with pytest.raises(ValueError, match="external or non-local"):
+            rewrite_image_refs(
+                f"![a]({scheme})", entry, config, FakeClient()
+            )
+
+
+def test_raw_html_external_image_refs_are_rejected_with_file_and_line():
+    config, entry = _entry("plain_webtext.md")
+    with pytest.raises(ValueError, match=r"plain_webtext\.md:2: HTML"):
+        rewrite_image_refs(
+            'text\n<img src="https://x/y.png">', entry, config, FakeClient()
+        )
+
+
+def test_non_img_external_transports_are_rejected():
+    config, entry = _entry("plain_webtext.md")
+    with pytest.raises(ValueError, match="poster.jpg"):
+        rewrite_image_refs(
+            '<video poster="https://x/poster.jpg"></video>',
+            entry,
+            config,
+            FakeClient(),
+        )
+
+
+def test_image_type_mismatch_is_rejected(tmp_path):
+    from wit_pytools.payloadtools.media import validate_image_file
+
+    path = tmp_path / "mislabeled.jpg"
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+    )
+    with pytest.raises(ValueError, match="mislabeled"):
+        validate_image_file(path, "{}")
+
+
+def test_exact_multipart_boundary_is_enforced(tmp_path):
+    from wit_pytools.payloadtools.media import validate_image_file
+    from wit_pytools.payloadtools.multipart import (
+        IMAGE_UPLOAD_REQUEST_LIMIT_BYTES,
+        media_multipart_size,
+    )
+
+    path = tmp_path / "boundary.png"
+    payload = '{"alt":"x"}'
+    path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    overhead = media_multipart_size(path, payload) - path.stat().st_size
+    exact_file_size = IMAGE_UPLOAD_REQUEST_LIMIT_BYTES - overhead
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + b"\0" * (exact_file_size - 8)
+    )
+    assert media_multipart_size(path, payload) == IMAGE_UPLOAD_REQUEST_LIMIT_BYTES
+    validate_image_file(path, payload)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + b"\0" * (exact_file_size - 7)
+    )
+    with pytest.raises(ValueError, match="exact 8 MiB multipart"):
+        validate_image_file(path, payload)
+
+
+def test_media_dir_referenced_image_deletion_is_protected():
+    config = load_config(REPO)
+    client = FakeClient(media={
+        "oldhash": {
+            "id": "m-10",
+            "mediaKind": "image",
+            "mimeType": "image/png",
+            "referenceState": "published-visible",
+            "sourceHash": "oldhash",
+            "sourcePath": "media/old.png",
+            "sourceRepo": "witrepo",
+        },
+    })
+    results = sync_media_dir(config, client)
+    assert client.deleted == []
+    assert ("media/old.png", "protected") in [
+        (r.relpath, r.status) for r in results
+    ]
+
+
+def test_media_dir_non_image_lifecycle_is_not_narrowed():
+    config = load_config(REPO)
+    client = FakeClient(media={
+        "oldhash": {
+            "id": "m-11",
+            "mediaKind": "non-image",
+            "mimeType": "application/pdf",
+            "referenceState": "published-visible",
+            "sourceHash": "oldhash",
+            "sourcePath": "media/old.pdf",
+            "sourceRepo": "witrepo",
+        },
+    })
+    results = sync_media_dir(config, client)
+    assert client.deleted == [("media", "m-11")]
+    assert ("media/old.pdf", "deleted") in [
+        (r.relpath, r.status) for r in results
+    ]
+
+
+def test_raw_html_local_img_is_uploaded_and_rewritten_to_arr_original():
+    config, entry = _entry("plain_webtext.md")
+    client = FakeClient()
+    rewritten, uploads = rewrite_image_refs(
+        '<img src="media/shared.png" alt="Shared">',
+        entry,
+        config,
+        client,
+    )
+    assert uploads == 1
+    assert rewritten == '<img src="/api/media/file/shared.png" alt="Shared">'
+    assert client.uploads[0]["alt"] == "Shared"
+
+
+def test_raw_html_srcset_and_css_urls_are_rewritten():
+    config, entry = _entry("plain_webtext.md")
+    client = FakeClient()
+    rewritten, uploads = rewrite_image_refs(
+        '<source srcset="media/shared.png 640w, media/shared.png 1280w">\n'
+        '<section data-background-image="media/shared.png" '
+        'style="background:url(\'media/shared.png\')"></section>',
+        entry,
+        config,
+        client,
+    )
+    assert uploads == 1
+    assert 'srcset="/api/media/file/shared.png 640w, /api/media/file/shared.png 1280w"' in rewritten
+    assert 'data-background-image="/api/media/file/shared.png"' in rewritten
+    assert "url('/api/media/file/shared.png')" in rewritten
+
+
+def test_arr_managed_embedded_refs_are_not_rewritten():
+    config, entry = _entry("plain_webtext.md")
+    text = '<img src="/api/media/file/shared.png">'
     rewritten, uploads = rewrite_image_refs(
         text, entry, config, FakeClient()
     )

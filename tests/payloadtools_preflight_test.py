@@ -28,6 +28,11 @@ def test_find_html_flags_tag():
     ]
 
 
+def test_find_html_leaves_image_tags_to_image_pipeline():
+    text = '<img src="media/a.png">\n<picture><source srcset="media/a.avif"><img src="media/a.png"></picture>'
+    assert find_html_outside_code(text) == []
+
+
 def test_find_html_ignores_fenced_block():
     text = "intro\n```\n<div>x</div>\n```\noutro"
     assert find_html_outside_code(text) == []
