@@ -26,10 +26,15 @@ class FakeClient:
             return self.global_docs.get(path.split("/", 1)[1], {})
         return {"docs": list(self.docs.values())}
 
-    def find_doc(self, collection, field_name, value):
+    def find_doc(self, collection, field_name, value, *, extra_params=None):
         self.gets += 1
         if field_name == "sourceHash":
-            return self.media_docs.get(value)
+            doc = self.media_docs.get(value)
+            repo_filter = (extra_params or {}).get("where[sourceRepo][equals]")
+            if doc is not None and repo_filter is not None and (
+                    doc.get("sourceRepo") != repo_filter):
+                return None
+            return doc
         return self.docs.get((collection, value))
 
     def _write(self):
@@ -50,6 +55,10 @@ class FakeClient:
     def update_doc(self, collection, doc_id, payload):
         self._write()
         self.updated.append((collection, doc_id, payload))
+        if collection == "media":
+            for key, doc in list(self.media_docs.items()):
+                if doc.get("id") == doc_id:
+                    self.media_docs[key] = dict(doc, **payload)
         return {"doc": {"id": doc_id}}
 
     def delete_doc(self, collection, doc_id):
@@ -69,10 +78,11 @@ class FakeClient:
         self.uploads.append({
             "path": str(path), "collection": collection, "alt": alt,
             "caption": caption, "source_hash": source_hash,
-            "source_path": source_path,
+            "source_path": source_path, "source_repo": source_repo,
         })
         self.media_docs[source_hash] = {
             "id": media_id,
+            "sourceRepo": source_repo,
             "url": f"/api/media/file/{Path(path).name}",
         }
         return media_id

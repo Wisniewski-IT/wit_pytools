@@ -91,10 +91,14 @@ def _ensure_media_doc(client, image_path, alt="", source_repo=None):
         digest = sha256_file(image_path)
     except OSError as error:
         raise PayloadConfigError(f"Cannot read media file: {error}") from error
-    existing = client.find_doc("media", "sourceHash", digest)
-    if existing is not None and existing.get("sourceRepo") and (
-            existing.get("sourceRepo") != (source_repo or "")):
-        existing = None
+    from .media import scoped_hash_params
+
+    existing = client.find_doc(
+        "media",
+        "sourceHash",
+        digest,
+        extra_params=scoped_hash_params(source_repo) if source_repo else None,
+    )
     if existing is not None:
         alt = alt or existing.get("alt") or image_path.stem
         if (existing.get("alt") or "") != alt:
@@ -107,8 +111,14 @@ def _ensure_media_doc(client, image_path, alt="", source_repo=None):
         alt=alt or image_path.stem,
         source_hash=digest,
         source_path=image_path.name,
+        source_repo=source_repo or "",
     )
-    doc = client.find_doc("media", "sourceHash", digest) or {}
+    doc = client.find_doc(
+        "media",
+        "sourceHash",
+        digest,
+        extra_params=scoped_hash_params(source_repo) if source_repo else None,
+    ) or {}
     return dict(doc, id=doc.get("id") or media_id)
 
 
