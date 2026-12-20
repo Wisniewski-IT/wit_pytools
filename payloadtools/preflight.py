@@ -19,10 +19,10 @@ HTML_TAGS = frozenset(
     "body br button canvas caption cite code col colgroup data datalist "
     "dd del details dfn dialog div dl dt em embed fieldset figcaption "
     "figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i "
-    "iframe img input ins kbd label legend li link main map mark math "
+    "iframe input ins kbd label legend li link main map mark math "
     "menu meta meter nav noscript object ol optgroup option output p "
     "picture pre progress q rp rt ruby s samp script search section "
-    "select slot small source span strong style sub summary sup svg "
+    "select slot small span strong style sub summary sup svg "
     "table tbody td template textarea tfoot th thead time title tr "
     "track u ul var video wbr".split()
 )
@@ -32,13 +32,19 @@ TAG_RE = re.compile(r"</?([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^<>]*)?/?>")
 COMMENT_RE = re.compile(r"<!--")
 ENTITY_RE = re.compile(r"&[a-zA-Z][a-zA-Z0-9]+;")
 
+# image tags are owned by the image input pipeline: payloadtools validates
+# local/external references, uploads arr-managed bytes and arr sanitizes or
+# normalizes the markup. Keeping them here would reject the sanctioned image
+# path before that pipeline can produce its actionable file/line errors.
+IMAGE_PIPELINE_TAGS = frozenset({"img", "picture", "source"})
+
 
 def line_has_html(line):
     """True when the line contains a real html tag, comment or entity."""
     if COMMENT_RE.search(line) or ENTITY_RE.search(line):
         return True
     return any(
-        match.group(1).lower() in HTML_TAGS
+        match.group(1).lower() in HTML_TAGS - IMAGE_PIPELINE_TAGS
         for match in TAG_RE.finditer(line)
     )
 

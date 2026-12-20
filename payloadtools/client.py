@@ -1,11 +1,11 @@
 """Minimal Payload CMS REST client (draft-only writes, never publishes)."""
 
-import json
-import mimetypes
 import time
 from pathlib import Path
 
 import requests
+
+from .multipart import IMAGE_UPLOAD_REQUEST_LIMIT_BYTES, encode_media_multipart, media_payload_json
 
 
 class PayloadAuthError(RuntimeError):
@@ -37,13 +37,14 @@ class PayloadClient:
         self.session.headers["Authorization"] = f"users API-Key {api_key}"
 
     def _request(self, method, path, *, params=None, json_body=None,
-                 data=None, files=None, attempts=1):
+                 data=None, files=None, headers=None, attempts=1):
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         for attempt in range(attempts):
             try:
                 response = self.session.request(
                     method, url, params=params, json=json_body,
-                    data=data, files=files, timeout=self.timeout,
+                    data=data, files=files, headers=headers,
+                    timeout=self.timeout,
                 )
             except requests.RequestException as error:
                 if attempt < attempts - 1:
@@ -77,11 +78,15 @@ class PayloadClient:
         )
         return _json(response)
 
-    def find_doc(self, collection, field_name, value):
-        """Return the first doc matching field=value, or None."""
+    def find_doc(self, collection, field_name, value, *, extra_params=None):
+        """Return the first doc matching field=value plus extra filters."""
         body = self.get(
             collection,
-            params={f"where[{field_name}][equals]": value, "limit": 1},
+            params={
+                f"where[{field_name}][equals]": value,
+                "limit": 1,
+                **(extra_params or {}),
+            },
         )
         if not isinstance(body, dict):
             raise PayloadApiError(
@@ -127,20 +132,24 @@ class PayloadClient:
                      source_repo=""):
         """POST a media file as multipart/form-data; returns the doc id."""
         path = Path(image_path)
-        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        payload_json = json.dumps({
-            "alt": alt,
-            "caption": caption,
-            "sourceHash": source_hash,
-            "sourcePath": source_path,
-            "sourceRepo": source_repo,
-        })
-        with path.open("rb") as handle:
-            response = self._request(
-                "POST", collection,
-                files={"file": (path.name, handle, mime)},
-                data={"_payload": payload_json},
+        payload_json = media_payload_json(
+            alt=alt,
+            caption=caption,
+            source_hash=source_hash,
+            source_path=source_path,
+            source_repo=source_repo,
+        )
+        body_bytes, content_type = encode_media_multipart(path, payload_json)
+        if len(body_bytes) > IMAGE_UPLOAD_REQUEST_LIMIT_BYTES:
+            raise PayloadApiError(
+                f"Media upload '{path}' exceeds the 8 MiB multipart "
+                f"request-body limit ({len(body_bytes)} bytes)"
             )
+        response = self._request(
+            "POST", collection,
+            data=body_bytes,
+            headers={"Content-Type": content_type},
+        )
         body = _json(response)
         doc = body.get("doc", body) if isinstance(body, dict) else {}
         media_id = doc.get("id") if isinstance(doc, dict) else None

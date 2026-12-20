@@ -9,8 +9,11 @@ from .client import PayloadAuthError
 from .config import PayloadConfigError, collection_for
 from .links import is_external, rewrite_internal_links, rewrite_markers
 from .media import (
-    ensure_media_doc, resolve_image_path, rewrite_image_refs, sha256_file,
+    scoped_hash_params,
+    IMAGE_EXTENSIONS, ensure_media_doc, resolve_image_path,
+    rewrite_image_refs, sha256_file, validate_image_file,
 )
+from .multipart import media_payload_json
 from .meta import extract_meta, strip_front_matter
 from .scan import build_route_index, scan_repo
 from .transforms import apply_transforms
@@ -246,10 +249,25 @@ def sync_media_dir(config, client, *, dry_run=False):
     for relpath, path in local.items():
         digest = sha256_file(path)
         local_hashes.setdefault(digest, relpath)
+        if path.suffix.lower() in IMAGE_EXTENSIONS:
+            payload_json = media_payload_json(
+                alt=path.stem,
+                source_hash=digest,
+                source_path=relpath,
+                source_repo=config.source_repo,
+            )
+            try:
+                validate_image_file(path, payload_json)
+            except ValueError as error:
+                results.append(FileResult(relpath, "failed", str(error)))
+                continue
         existing = client.find_doc(
-            config.media_collection, "sourceHash", digest)
-        if existing and (not existing.get("sourceRepo")
-                         or existing["sourceRepo"] == config.source_repo):
+            config.media_collection,
+            "sourceHash",
+            digest,
+            extra_params=scoped_hash_params(config.source_repo),
+        )
+        if existing:
             results.append(FileResult(relpath, "unchanged"))
             continue
         if not dry_run:
@@ -270,6 +288,16 @@ def sync_media_dir(config, client, *, dry_run=False):
         if doc.get("sourceRepo") != config.source_repo:
             continue
         if doc.get("sourceHash") in local_hashes:
+            continue
+        is_image = doc.get("mediaKind") == "image" or str(
+            doc.get("mimeType") or ""
+        ).startswith("image/")
+        if is_image and doc.get("referenceState") in (
+                "draft-only", "published-visible"):
+            results.append(FileResult(
+                source_path, "protected",
+                f"referenced media ({doc.get('referenceState')})",
+            ))
             continue
         if not dry_run:
             client.delete_doc(config.media_collection, doc["id"])
