@@ -129,7 +129,15 @@ witcontent sync   [--repo DIR] [--file PATH] [--dry-run] [-v]
 witcontent media  [--repo DIR]                      # media pass only
 witcontent theme  --css-light FILE [--css-dark FILE] # POST /api/globals/theme
 witcontent check  [--repo DIR]                      # dry validation, no writes
+witcontent preflight [--repo DIR] [--extra-root PATH]...
 ```
+
+`preflight` performs local publish-input checks without API writes: publishable
+webtexts must not contain HTML outside code blocks, and every non-binary file
+in the content repository plus each `--extra-root` file/directory is scanned for
+column-zero git conflict markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`).
+Binary files, symlinks, `.git`, `node_modules` and `__pycache__` are excluded.
+Findings print file/line and exit nonzero before publish writes.
 
 `--dry-run` performs all reads and transformations but no writes. Exit code `0`
 when nothing failed, `1` if any file failed, `2` on configuration/auth errors.
@@ -170,6 +178,7 @@ Cover at least:
 - internal link rewrite via the `sourcePath → route` index
 - upsert decision logic (find→patch vs create) against a mocked REST server
 - no writes occur under `--dry-run`; exit codes per spec
+- preflight reports content and extra-input merge markers with file/line and a nonzero exit
 
 ## Non-goals
 

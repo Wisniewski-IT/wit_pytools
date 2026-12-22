@@ -13,7 +13,7 @@ from wit_pytools.logger import log_setup
 
 from .client import PayloadAuthError, PayloadClient
 from .config import PayloadConfigError, load_config, load_credentials
-from .preflight import check_publishable_html
+from .preflight import check_merge_markers, check_publishable_html
 from .sync import sync_repo
 
 
@@ -65,6 +65,10 @@ def _build_parser():
         "preflight", help="local checks on publishable content"
     )
     preflight_p.add_argument("--repo")
+    preflight_p.add_argument(
+        "--extra-root", action="append", default=[],
+        help="additional source file/directory scanned for merge markers",
+    )
     preflight_p.add_argument("-v", "--verbose", action="store_true")
     return parser
 
@@ -363,17 +367,30 @@ def _run_site(args, client=None):
     return 0
 
 
-def _run_preflight(config):
+def _run_preflight(config, extra_roots=()):
     """Local checks on publishable content -> 1 on findings, else 0."""
-    findings = check_publishable_html(config)
-    for relpath, lineno, line in findings:
+    html_findings = check_publishable_html(config)
+    marker_findings = check_merge_markers(config, extra_roots)
+    for relpath, lineno, line in html_findings:
         print(f"{relpath}:{lineno}: html outside code block: {line}")
-    if findings:
+    for relpath, lineno, line in marker_findings:
+        print(f"{relpath}:{lineno}: merge conflict marker: {line}")
+    failed = False
+    if html_findings:
         print(
-            f"preflight: {len(findings)} html occurrence(s) outside "
+            f"preflight: {len(html_findings)} html occurrence(s) outside "
             "code blocks",
             file=sys.stderr,
         )
+        failed = True
+    if marker_findings:
+        print(
+            f"preflight: {len(marker_findings)} merge conflict marker(s) "
+            "found; publish stopped",
+            file=sys.stderr,
+        )
+        failed = True
+    if failed:
         return 1
     print("preflight: ok")
     log_message("payloadtools preflight ok", level="INFO")
@@ -390,7 +407,7 @@ def main(argv=None, *, client=None):
             return _run_site(args, client=client)
         config = load_config(args.repo)
         if args.command == "preflight":
-            return _run_preflight(config)
+            return _run_preflight(config, args.extra_root)
         injected = client is not None
         if client is None:
             base_url, api_key = load_credentials()
