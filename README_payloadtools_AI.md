@@ -10,7 +10,7 @@ Before making changes, read the shared WIT development guidance in `+wit-dev/` i
 wit_pytools/payloadtools/
   __init__.py       re-exports Config, FileResult, PayloadClient, errors, scan_repo, sync_repo, ...
   __main__.py       python -m wit_pytools.payloadtools -> cli.main
-  cli.py            argparse subcommands sync|media|theme|check; exit 0/1/2; log_setup + eliot
+  cli.py            argparse subcommands sync|media|theme|site|check|preflight; exit 0/1/2; log_setup + eliot
   client.py         PayloadClient, _json helper; PayloadAuthError, PayloadApiError
   config.py         load_config, load_credentials, PayloadConfigError, Config, RouteConfig
   scan.py           ScanEntry, parse_stem, is_publishable, derive_slug, derive_route,
@@ -19,9 +19,10 @@ wit_pytools/payloadtools/
   media.py          rewrite_image_refs, sha256_file
   links.py          rewrite_internal_links, split_target, is_external
   transforms.py     apply_transforms (config [{pattern, replacement}])
+  preflight.py      html-outside-code + merge-marker publish-input checks
   sync.py           sync_repo, process_entry, build_payload, _unchanged, FileResult
   +intent/          INTENT.md
-wit_pytools/tests/payloadtools_{scan,meta,media,links,sync,cli}_test.py
+wit_pytools/tests/payloadtools_{scan,meta,media,links,sync,cli,preflight}_test.py
 wit_pytools/tests/payloadtools_fakes.py     FakeClient (no _test suffix -> not collected)
 wit_pytools/tests/payloadtools/witrepo/     fixture content repo (.arrcontent.yml + webtexts)
 ```
@@ -68,6 +69,12 @@ rewrite_internal_links(text, entry, repo_root, route_index) -> text
 
 apply_transforms(text, rules) -> text              # re.sub per {pattern, replacement}
 
+find_merge_markers(text) -> [(lineno, line)]
+# exact column-zero git conflict markers: <<<<<<<, |||||||, =======, >>>>>>>
+check_merge_markers(config, extra_roots=()) -> [(display_path, lineno, line)]
+# scans every non-binary file in the content repo plus explicit extra publish
+# inputs; excludes symlinks, .git, node_modules and __pycache__
+
 sync_repo(config, client, *, only_file=None, media_only=False, dry_run=False)
     -> list[FileResult]
 process_entry(entry, config, client, route_index, *, media_only=False, dry_run=False)
@@ -110,8 +117,9 @@ Payload body: `{title, slug, path, markdownRaw, sourcePath, sourceRepo, meta:{ti
 ## Run
 
 ```bat
-python -m pytest tests\payloadtools_scan_test.py tests\payloadtools_meta_test.py tests\payloadtools_media_test.py tests\payloadtools_links_test.py tests\payloadtools_sync_test.py tests\payloadtools_cli_test.py
+python -m pytest tests\payloadtools_scan_test.py tests\payloadtools_meta_test.py tests\payloadtools_media_test.py tests\payloadtools_links_test.py tests\payloadtools_sync_test.py tests\payloadtools_cli_test.py tests\payloadtools_preflight_test.py
 python -m wit_pytools.payloadtools check --repo <content-repo>
+python -m wit_pytools.payloadtools preflight --repo <content-repo> [--extra-root PATH]...
 python -m wit_pytools.payloadtools sync --repo <content-repo> [--dry-run] [-v]
 python -m wit_pytools.payloadtools theme --css-light light.css [--css-dark dark.css]
 ```

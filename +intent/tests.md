@@ -31,6 +31,12 @@ lint:   npx markdownlint-cli2 "**/*.md"
 - The GitHub `secret-scan` workflow runs the full-history scan on every push.
 - `.betterleaksignore` contains only reviewed commit-specific fingerprints for intentional local/test findings; raw scan reports are not committed.
 
+### A04 payloadtools publish-input merge-marker preflight
+
+- `python -m wit_pytools.payloadtools preflight --repo <content-repo>` scans every non-binary file in the content repository for git conflict markers at column zero; `--extra-root` adds file or directory publish inputs.
+- Findings are reported as file/line and produce exit code 1 before publish writes; clean inputs produce exit code 0.
+- Binary files, symlinks, `.git`, `node_modules` and `__pycache__` are excluded.
+
 ## Not tested
 
 - Live behavior of external APIs and services is not a root-level acceptance

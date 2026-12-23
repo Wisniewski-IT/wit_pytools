@@ -1,6 +1,7 @@
 """Preflight checks on publishable content (local scan, no API calls)."""
 
 import re
+from pathlib import Path
 
 from .config import PayloadConfigError
 from .meta import extract_meta, strip_front_matter
@@ -37,6 +38,75 @@ ENTITY_RE = re.compile(r"&[a-zA-Z][a-zA-Z0-9]+;")
 # normalizes the markup. Keeping them here would reject the sanctioned image
 # path before that pipeline can produce its actionable file/line errors.
 IMAGE_PIPELINE_TAGS = frozenset({"img", "picture", "source"})
+
+# git conflict markers at column zero; leading whitespace means literal text
+MERGE_MARKER_RE = re.compile(r"^(?:<{7}|\|{7}|={7}|>{7})(?:\s.*)?$")
+SKIP_DIRS = frozenset({".git", "__pycache__", "node_modules"})
+
+
+def find_merge_markers(text):
+    """Return (lineno, line) for each unresolved merge marker line."""
+    return [
+        (lineno, line.strip())
+        for lineno, line in enumerate(text.split("\n"), start=1)
+        if MERGE_MARKER_RE.match(line)
+    ]
+
+
+def _input_files(root):
+    """Yield explicit files or candidate files below a directory root."""
+    if root.is_symlink():
+        return
+    if root.is_file():
+        yield root
+        return
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relparts = path.relative_to(root).parts
+        if any(part in SKIP_DIRS for part in relparts):
+            continue
+        yield path
+
+
+def _merge_marker_file_findings(path):
+    """Read one non-binary file and return its merge marker findings."""
+    try:
+        with path.open("rb") as file:
+            if b"\0" in file.read(4096):
+                return []
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        raise PayloadConfigError(f"Cannot read {path.name}: {error}") from error
+    return find_merge_markers(text)
+
+
+def check_merge_markers(config, extra_roots=()):
+    """(display path, lineno, line) findings in content and extra inputs."""
+    findings = []
+    for path in _input_files(config.repo):
+        relpath = path.relative_to(config.repo).as_posix()
+        findings += [
+            (relpath, lineno, line)
+            for lineno, line in _merge_marker_file_findings(path)
+        ]
+    for root_text in extra_roots or ():
+        root = Path(root_text)
+        if not root.exists():
+            raise PayloadConfigError(f"Missing preflight input: {root_text}")
+        prefix = root.as_posix().rstrip("/")
+        for path in _input_files(root):
+            if root.is_file():
+                display = prefix
+            else:
+                display = (
+                    f"{prefix}/{path.relative_to(root).as_posix()}"
+                )
+            findings += [
+                (display, lineno, line)
+                for lineno, line in _merge_marker_file_findings(path)
+            ]
+    return findings
 
 
 def line_has_html(line):
