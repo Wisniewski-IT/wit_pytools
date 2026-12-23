@@ -80,6 +80,7 @@ python -m wit_pytools.payloadtools media [--repo DIR] [--dry-run]
 python -m wit_pytools.payloadtools theme --css-light FILE [--css-dark FILE] [--logo FILE] [--font FAMILY=FILE[:WEIGHT]]... [--font-var VAR=FAMILY]...
 python -m wit_pytools.payloadtools site  [--repo DIR] [--dry-run]
 python -m wit_pytools.payloadtools check [--repo DIR]
+python -m wit_pytools.payloadtools preflight [--repo DIR] [--extra-root PATH]...
 ```
 
 `--dry-run` (and `check`) perform all reads and transformations but no writes. Exit codes: `0` nothing failed, `1` at least one file failed, `2` configuration/auth error.
@@ -92,6 +93,8 @@ unchanged  home_webtext_locked.md
 skipped    notes_webtext_entwurf.md  (status=entwurf)
 failed     kategorie_products/broken_webtext_locked.md  (missing image img/missing.png)
 ```
+
+`preflight` performs local publish-input checks without API writes. It rejects HTML outside code blocks in publishable webtexts and scans every non-binary file in the content repository for unresolved git conflict markers at column zero (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`). `--extra-root PATH` may be repeated to scan additional input files or directories. Findings print file/line and exit `1`; binary files, symlinks, `.git`, `node_modules` and `__pycache__` are excluded.
 
 ## What sync does per file
 
@@ -187,7 +190,7 @@ service configured: no banner, no cookie, no third-party script.
 ## Tests
 
 ```bat
-python -m pytest tests\payloadtools_scan_test.py tests\payloadtools_meta_test.py tests\payloadtools_media_test.py tests\payloadtools_links_test.py tests\payloadtools_sync_test.py tests\payloadtools_cli_test.py
+python -m pytest tests\payloadtools_scan_test.py tests\payloadtools_meta_test.py tests\payloadtools_media_test.py tests\payloadtools_links_test.py tests\payloadtools_sync_test.py tests\payloadtools_cli_test.py tests\payloadtools_preflight_test.py
 ```
 
 Tests use a `FakeClient` (`tests/payloadtools_fakes.py`) and a fixture content repo (`tests/payloadtools/witrepo/`); no network access or API key is needed.

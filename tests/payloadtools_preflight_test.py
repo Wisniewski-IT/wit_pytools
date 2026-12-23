@@ -9,8 +9,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../.
 from wit_pytools.payloadtools import cli
 from wit_pytools.payloadtools.config import load_config
 from wit_pytools.payloadtools.preflight import (
+    check_merge_markers,
     check_publishable_html,
     find_html_outside_code,
+    find_merge_markers,
 )
 
 
@@ -84,6 +86,88 @@ def test_check_publishable_front_matter_offset(tmp_path):
     })
     findings = check_publishable_html(load_config(repo))
     assert findings[0][1] == 4
+
+
+def test_find_merge_markers_flags_conflict_lines():
+    text = (
+        "intro\n"
+        "<<<<<<< HEAD\n"
+        "ours\n"
+        "||||||| base\n"
+        "base\n"
+        "=======\n"
+        "theirs\n"
+        ">>>>>>> wip\n"
+        "outro\n"
+    )
+    assert find_merge_markers(text) == [
+        (2, "<<<<<<< HEAD"),
+        (4, "||||||| base"),
+        (6, "======="),
+        (8, ">>>>>>> wip"),
+    ]
+
+
+def test_find_merge_markers_ignores_indented_text():
+    assert find_merge_markers("  <<<<<<< example\ntext < x\n") == []
+
+
+def test_check_merge_markers_scans_text_sources(tmp_path):
+    repo = _repo(tmp_path, {
+        ".arrcontent.yml": "collection: pages\n",
+        "+structure/navigation.yml": "items:\n",
+        "notes.txt": "clean\n",
+        "notes": ">>>>>>> wip\n",
+        "page_webtext.md": "clean\n<<<<<<< HEAD\n",
+    })
+    (repo / "binary.bin").write_bytes(
+        b"\x89\x00\x00\x00<<<<<<< HEAD\n"
+    )
+    findings = check_merge_markers(load_config(repo))
+    assert findings == [
+        ("notes", 1, ">>>>>>> wip"),
+        ("page_webtext.md", 2, "<<<<<<< HEAD"),
+    ]
+
+
+def test_check_merge_markers_includes_drafts_and_structure(tmp_path):
+    repo = _repo(tmp_path, {
+        ".arrcontent.yml": "collection: pages\n",
+        "+structure/navigation.yml": ">>>>>>> wip\n",
+        "draft_webtext_entwurf.md": "||||||| base\n",
+    })
+    findings = check_merge_markers(load_config(repo))
+    assert findings == [
+        ("+structure/navigation.yml", 1, ">>>>>>> wip"),
+        ("draft_webtext_entwurf.md", 1, "||||||| base"),
+    ]
+
+
+def test_check_merge_markers_scans_extra_roots(tmp_path):
+    repo = _repo(tmp_path / "content", {
+        ".arrcontent.yml": "collection: pages\n",
+        "page_webtext.md": "clean\n",
+    })
+    extra = tmp_path / "biti" / "tokens" / "src"
+    extra.mkdir(parents=True)
+    (extra / "theme.tokens.json").write_text(
+        '{\n  "x": "y"\n=======\n', encoding="utf-8"
+    )
+    findings = check_merge_markers(load_config(repo), [str(extra)])
+    assert findings == [
+        (f"{extra.as_posix()}/theme.tokens.json", 3, "======="),
+    ]
+
+
+def test_preflight_cli_blocks_merge_markers(tmp_path, capsys):
+    repo = _repo(tmp_path, {
+        ".arrcontent.yml": "collection: pages\n",
+        "page_webtext.md": "clean\n<<<<<<< HEAD\n",
+    })
+    assert cli.main(["preflight", "--repo", str(repo)]) == 1
+    captured = capsys.readouterr()
+    assert "page_webtext.md:2: merge conflict marker" in captured.out
+    assert "publish stopped" in captured.err
 
 
 def test_preflight_cli_exit_codes(tmp_path, capsys):
