@@ -208,7 +208,7 @@ One built-in English prompt (`pdf2md_prompt.txt`): transcribe faithfully in the 
 
 ### Failure handling
 
-After the retries are exhausted, the page receives a visible blockquote marker (`> **Page N: conversion failed** — reason`) and conversion continues. At the end the run raises `RuntimeError` listing the failed pages unless `continue_on_error` is set. Pages without a text layer in `text` mode receive an analogous marker and a warning log entry; they never fall back to the model automatically.
+After the retries are exhausted, the page receives a visible blockquote marker (`> **Page N: conversion failed** — reason`) and conversion continues. At the end the run raises `RuntimeError` listing the failed pages unless `continue_on_error` is set. Pages without a text layer in `text` mode receive an analogous marker and a warning log entry; they never fall back to the model automatically. Pages with no renderable objects at all (no text, image or drawing) are blank: they get a `> **Page N: blank**` marker with status `blank`, skip the model call in `vision` mode and never count as failed.
 
 ### Output handling
 

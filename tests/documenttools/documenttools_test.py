@@ -333,6 +333,25 @@ def test_pdf_to_markdown_failed_page_raises_unless_continue(pdf_copy, monkeypatc
     assert text.endswith("ok")
 
 
+def test_pdf_to_markdown_blank_page_skips_model(tmp_path, monkeypatch, no_cost_prompt):
+    from pypdf import PdfReader, PdfWriter
+
+    blank = tmp_path / "blanked.pdf"
+    writer = PdfWriter()
+    writer.add_page(PdfReader(TEST_DOC).pages[0])
+    writer.add_blank_page(width=200, height=300)
+    with blank.open("wb") as f:
+        writer.write(f)
+
+    fake = _fake_chat(["page one"])
+    monkeypatch.setattr(pdf2md, "chat", fake)
+
+    text = pdf_to_markdown_text(blank, model="m", language="de")
+
+    assert text == "page one\n\n---\n\n> **Seite 2: leer**"
+    assert len(fake.calls) == 1
+
+
 def test_pdf2md_translatable_prompt_slugs():
     texts = pdf2md._language("de")
     assert texts["illegible"] == "[unleserlich]"
