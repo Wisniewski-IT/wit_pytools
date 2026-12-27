@@ -3032,6 +3032,37 @@ def test_structure_preflight_add_only_mirrors(tmp_path, capsys):
     assert (target_dir / "WIT" / "a" / "new").is_dir()
 
 
+def test_structure_changes_skips_unmapped_dirs(tmp_path):
+    # only removed dirs that still back a rule need a [moves] row
+    live_root = tmp_path / "live"
+    (live_root / "WIT" / "Buchhaltung" / "neu").mkdir(parents=True)
+    snap_dir = tmp_path / "snaps"
+    snap_dir.mkdir()
+    (snap_dir / "domain-structure-wit.md").write_text(
+        "# x\n```text\nWIT/\n  Buchhaltung/alt\n  Privat/gone\n```\n",
+        encoding="utf-8",
+    )
+    (snap_dir / "inbox-wit.ini").write_text(
+        "[BOWLS_INBOX]\nBuchhaltung\\alt\\in=x\n",
+        encoding="utf-8",
+    )
+    config = ConfigParser()
+    config.optionxform = str
+    config["SETTINGS"] = {
+        "structure_root": str(live_root),
+        "structure_snapshot_dir": str(snap_dir),
+    }
+
+    assert cs.check_domain_structures(config, tmp_path / "target") \
+        is False
+    text = (snap_dir / "structure-changes-wit.ini").read_text(
+        encoding="utf-8")
+    moves = text.split("[moves]", 1)[1]
+    assert "Buchhaltung/alt" in moves
+    assert "Privat/gone" not in moves
+    assert ";   - Privat/gone" in text
+
+
 def test_structure_changes_apply_cycle(tmp_path, capsys):
     live_root = tmp_path / "live"
     (live_root / "WIT" / "Buchhaltung" / "neu").mkdir(parents=True)
