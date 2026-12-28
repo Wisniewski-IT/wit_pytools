@@ -56,6 +56,7 @@ LANGUAGES: Dict[str, Dict[str, str]] = {
         "logo": "Logo",
         "failed": "> **Page {page}: conversion failed** — {reason}",
         "no_text": "> **Page {page}: no text layer** — use vision mode for this page",
+        "blank": "> **Page {page}: blank**",
     },
     "de": {
         "illegible": "[unleserlich]",
@@ -63,6 +64,7 @@ LANGUAGES: Dict[str, Dict[str, str]] = {
         "logo": "Logo",
         "failed": "> **Seite {page}: Konvertierung fehlgeschlagen** — {reason}",
         "no_text": "> **Seite {page}: keine Textebene** — für diese Seite den Modus vision verwenden",
+        "blank": "> **Seite {page}: leer**",
     },
 }
 
@@ -234,6 +236,19 @@ def _transcribe_image(
     raise last_error if last_error else RuntimeError("Conversion failed")
 
 
+def _page_is_blank(page) -> bool:
+    """True when a pdfplumber page has no text, image or drawing
+    objects — nothing to transcribe and no reason to call the model."""
+    return not (
+        page.chars
+        or page.images
+        or page.rects
+        or page.lines
+        or page.curves
+        or page.annots
+    )
+
+
 def _convert_pages(
     pdf_path: Path,
     *,
@@ -300,6 +315,10 @@ def _convert_pages(
                         content = texts["no_text"].format(page=number)
                         status["status"] = "no_text"
                         log_message(f"Page {number} has no text layer", level="WARNING")
+                elif _page_is_blank(page):
+                    content = texts["blank"].format(page=number)
+                    status["status"] = "blank"
+                    log_message(f"Page {number} is blank", level="INFO")
                 else:
                     image_path = image_dir / f"page_{number:04d}.png"
                     page.to_image(resolution=dpi).save(str(image_path), format="PNG")

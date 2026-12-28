@@ -2939,8 +2939,27 @@ def _structure_snapshot_dirs(snapshot_file):
 
 
 def _write_structure_changes(snapshot_dir, domain, removed, added):
-    """Write a pending structure-changes file for the human to evaluate."""
+    """Write a pending structure-changes file for the human to evaluate.
+
+    Only removed dirs that still back a rule in inbox-<domain>.ini
+    need a mapping; the rest are recorded as comments.
+    """
     path = Path(snapshot_dir) / f'structure-changes-{domain}.ini'
+    rules = set()
+    domain_ini = Path(snapshot_dir) / f'inbox-{domain}.ini'
+    if domain_ini.is_file():
+        for line in domain_ini.read_text(
+                encoding='utf-8').splitlines():
+            stripped = line.strip()
+            if (stripped and '=' in line
+                    and not stripped.startswith(('#', ';', '['))):
+                rules.add(
+                    line.partition('=')[0].strip().replace('\\', '/'))
+    unmapped = []
+    for r in removed:
+        rn = r.replace('\\', '/')
+        if not any(p == rn or p.startswith(rn + '/') for p in rules):
+            unmapped.append(r)
     lines = [
         f'; {domain}: domain directory structure changed',
         '; keep lines for moved/renamed dirs as  old = new (edit target)',
@@ -2948,12 +2967,17 @@ def _write_structure_changes(snapshot_dir, domain, removed, added):
         '; added dirs seen (candidates):',
     ]
     lines += [f';   + {d}' for d in added]
+    if unmapped:
+        lines += ['; removed dirs without rules (no mapping needed):']
+        lines += [f';   - {d}' for d in unmapped]
     lines += ['[moves]']
     added_by_name = {}
     for a in added:
         added_by_name.setdefault(
             a.replace('\\', '/').rsplit('/', 1)[-1].casefold(), a)
     for r in removed:
+        if r in unmapped:
+            continue
         guess = added_by_name.get(
             r.replace('\\', '/').rsplit('/', 1)[-1].casefold(), '')
         lines.append(f'{r} = {guess}')
