@@ -50,7 +50,12 @@ class FakeClient:
         self.gets += 1
         if collection == "media":
             return list(self.media_docs.values())
-        return list(self.docs.values())
+        repo_filter = (params or {}).get("where[sourceRepo][equals]")
+        return [
+            doc for (doc_collection, _key), doc in self.docs.items()
+            if doc_collection == collection
+            and (repo_filter is None or doc.get("sourceRepo") == repo_filter)
+        ]
 
     def update_doc(self, collection, doc_id, payload):
         self._write()

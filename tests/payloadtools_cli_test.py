@@ -64,6 +64,32 @@ def test_sync_unknown_file_exit_2():
     assert code == 2
 
 
+def test_check_reports_orphans_without_failing_or_writing(capsys, tmp_path):
+    (tmp_path / ".arrcontent.yml").write_text(
+        "collection: pages\n", encoding="utf-8"
+    )
+    (tmp_path / "home_webtext.md").write_text("# Home\n", encoding="utf-8")
+    client = FakeClient(
+        docs={
+            ("pages", "old_webtext.md"): {
+                "id": "p-old",
+                "sourcePath": "old_webtext.md",
+                "sourceRepo": tmp_path.name,
+            },
+        },
+        fail_writes=True,
+    )
+    code = cli.main(["check", "--repo", str(tmp_path)], client=client)
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "orphaned" in out
+    assert "old_webtext.md" in out
+    assert "collection=pages id=p-old" in out
+    assert client.created == []
+    assert client.updated == []
+    assert client.deleted == []
+
+
 def test_theme_command(monkeypatch, tmp_path):
     fake = FakeClient()
     monkeypatch.setattr(

@@ -91,6 +91,7 @@ Per-file result lines:
 created    kategorie_products/prod_webtext_locked.md
 unchanged  home_webtext_locked.md
 skipped    notes_webtext_entwurf.md  (status=entwurf)
+orphaned   old/page_webtext_locked.md  (collection=pages id=123)
 failed     kategorie_products/broken_webtext_locked.md  (missing image img/missing.png)
 ```
 
@@ -106,6 +107,16 @@ failed     kategorie_products/broken_webtext_locked.md  (missing image img/missi
 6. Apply configured `transforms` regex rules.
 7. Upsert: `GET` by `sourcePath`; `PATCH` if changed, `POST` if new, always with `draft=true`. Identical content reports `unchanged`.
 8. Emit the per-file result line.
+
+A full `sync` or `check` also scans the remote configured content
+collections and `structures` for same-`sourceRepo` documents whose managed
+source disappeared. Webtext documents compare by collection and
+`sourcePath`; structures compare by `name` because structure upserts key on
+`name`. Matches are reported as read-only `orphaned` results with
+collection and remote id; foreign-repository documents and documents
+without `sourcePath` are ignored. Detection never writes, publishes or
+deletes and does not change a successful exit code. `--file` and `media`
+runs skip it.
 
 The `media` command runs steps 1 and 4 only (upload/dedup, no page writes).
 
