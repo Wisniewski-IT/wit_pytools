@@ -51,6 +51,81 @@ class FileResult:
     detail: str = ""
 
 
+def configured_content_collections(config):
+    """Default webtext collection plus configured glob-routed targets."""
+    return sorted({config.collection, *config.collections.values()})
+
+
+def _orphan_scan_params(config):
+    """Payload query filter for documents owned by this source repo."""
+    return {"where[sourceRepo][equals]": config.source_repo}
+
+
+def scan_orphaned_docs(config, client, entries, structures):
+    """Report remote docs whose managed local source disappeared.
+
+    Detection is read-only: webtext docs compare collection + sourcePath,
+    structures compare their upsert key `name` (sourcePath only marks them
+    as sync-managed). Existing non-publishable files count as present.
+    """
+    results = []
+    local_by_collection = {}
+    for entry in entries:
+        collection = collection_for(config, entry.relpath)
+        local_by_collection.setdefault(collection, set()).add(entry.relpath)
+
+    for collection in configured_content_collections(config):
+        try:
+            docs = client.find_docs(
+                collection, params=_orphan_scan_params(config)
+            )
+        except PayloadAuthError:
+            raise
+        except Exception as error:
+            results.append(FileResult(
+                collection, "failed", f"orphan scan failed: {error}"
+            ))
+            continue
+        local_paths = local_by_collection.get(collection, set())
+        for doc in docs:
+            source_path = doc.get("sourcePath") or ""
+            if doc.get("sourceRepo") != config.source_repo:
+                continue
+            if not source_path or source_path in local_paths:
+                continue
+            results.append(FileResult(
+                source_path, "orphaned",
+                f"collection={collection} id={doc.get('id', '?')}",
+            ))
+
+    try:
+        docs = client.find_docs(
+            "structures", params=_orphan_scan_params(config)
+        )
+    except PayloadAuthError:
+        raise
+    except Exception as error:
+        results.append(FileResult(
+            "structures", "failed", f"orphan scan failed: {error}"
+        ))
+        return results
+
+    local_structure_names = {path.stem for path in structures}
+    for doc in docs:
+        source_path = doc.get("sourcePath") or ""
+        if doc.get("sourceRepo") != config.source_repo:
+            continue
+        if (not source_path
+                or (doc.get("name") or "") in local_structure_names):
+            continue
+        results.append(FileResult(
+            source_path, "orphaned",
+            f"collection=structures id={doc.get('id', '?')} "
+            f"name={doc.get('name', '?')}",
+        ))
+    return results
+
+
 def _default_author(relpath):
     """Agent slug from the blog/<agent>/… layout ('' outside it)."""
     parts = PurePosixPath(relpath).parts
@@ -397,6 +472,8 @@ def sync_repo(config, client, *, only_file=None,
         process_structure(path, config, client, dry_run=dry_run)
         for path in structures
     ]
+    if not only_file and not media_only:
+        results += scan_orphaned_docs(config, client, entries, structures)
     if not only_file:
         results += sync_media_dir(config, client, dry_run=dry_run)
     return results

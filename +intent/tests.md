@@ -37,6 +37,18 @@ lint:   npx markdownlint-cli2 "**/*.md"
 - Findings are reported as file/line and produce exit code 1 before publish writes; clean inputs produce exit code 0.
 - Binary files, symlinks, `.git`, `node_modules` and `__pycache__` are excluded.
 
+### A05 payloadtools orphan detection
+
+- A full `sync` or `check` run reports a same-`sourceRepo` remote document as
+  `orphaned` when its non-empty `sourcePath` no longer exists in the scanned
+  local sources for the same configured content collection.
+- A remote `structures` document is reported as `orphaned` when its `name` no
+  longer exists as a local `+structure/*.yml`/`*.yaml` file stem.
+- Foreign-repository documents and documents without `sourcePath` are ignored;
+  `--file` and `media` runs skip orphan detection.
+- Orphan detection performs no writes or deletes and does not change the exit
+  code unless the detection read itself fails.
+
 ## Not tested
 
 - Live behavior of external APIs and services is not a root-level acceptance

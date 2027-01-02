@@ -9,7 +9,10 @@ database is a derived read model.
 
 All synced content is written as **drafts**. A human reviews and publishes in
 the Payload admin panel — this is the D04 review gate. The tool never publishes,
-never deletes, and never modifies source files.
+never deletes pages/posts/configured content documents or structures, and never
+modifies source files. Full `sync`/`check` runs report remote documents whose
+managed source file disappeared as `orphaned`; that report is evidence for a
+human cleanup decision, not a delete or unpublish operation.
 
 Design context: `wit-obs-strategy-trurl/team/trurl/plan-payload-website.md` and
 `+wit-wiki/research/cms/payload/2026-09-28-llm-content-to-payload.md`.
@@ -40,6 +43,9 @@ Design context: `wit-obs-strategy-trurl/team/trurl/plan-payload-website.md` and
   `sourcePath`/`sourceRepo` as with pages. Generic by design — `menu`,
   `navigation`, `footer`, `header`, … all work by filename convention without
   schema changes. Frontend consumers interpret `data` per `name`.
+- **Orphaned remote document**: a same-`sourceRepo` Payload document whose
+  managed source file no longer exists locally. Detection is report-only;
+  foreign-repository and manually created documents are out of scope.
 
 ## Payload API contract (server side, already agreed)
 
@@ -64,6 +70,9 @@ Design context: `wit-obs-strategy-trurl/team/trurl/plan-payload-website.md` and
     owned by another `sourceRepo` fails)
   - `POST /api/structures?draft=true` / `PATCH /api/structures/<id>?draft=true`
     — structure upsert (same draft-only rules as pages)
+  - `GET /api/<collection>?where[sourceRepo][equals]=<repo>&limit=…&page=…`
+    — read-only orphan scan over each configured content collection and
+    `structures`
 - The `content-bot` API key must not be able to publish or delete. Treat any
   server response indicating otherwise as a configuration error and report it.
 
@@ -122,13 +131,23 @@ After the webtext pass, `+structure/*.yml` files get the same upsert treatment
 into `structures` (steps 7–8 semantics; no status/route/media/link handling).
 Skipped entirely in the `media` pass; `--file` applies to both.
 
+A full run then performs the read-only orphan scan. Webtext collections are
+the default `collection` plus every target in `collections`; a remote doc is
+reported as `orphaned` when it belongs to the current `sourceRepo`, has a
+non-empty `sourcePath`, and no scanned local file with that `sourcePath`
+routes to the same collection. Structure docs are compared by `name` because
+`name` is their upsert key. Files that still exist but are not publishable
+count as existing sources in this detect-only slice; status withdrawal is a
+separate lifecycle decision. The scan is skipped for `--file` and `media`,
+never writes, and does not change the exit code unless the scan itself fails.
+
 ## CLI
 
 ```text
 witcontent sync   [--repo DIR] [--file PATH] [--dry-run] [-v]
 witcontent media  [--repo DIR]                      # media pass only
 witcontent theme  --css-light FILE [--css-dark FILE] # POST /api/globals/theme
-witcontent check  [--repo DIR]                      # dry validation, no writes
+witcontent check  [--repo DIR]                      # dry validation + orphan report, no writes
 witcontent preflight [--repo DIR] [--extra-root PATH]...
 ```
 
@@ -150,6 +169,8 @@ when nothing failed, `1` if any file failed, `2` on configuration/auth errors.
 - Never log the API key; never write to the source repo implicitly.
 - Re-runs are no-ops: unchanged markdown produces `unchanged`, media dedup via
   `sourceHash`, upsert via `sourcePath`.
+- Orphan detection is read-only evidence for a human; it never deletes,
+  unpublishes, or mutates the remote document.
 - The bot cannot publish; do not implement a publish path at all in v1.
 
 ## Code style and dependencies
@@ -178,6 +199,8 @@ Cover at least:
 - internal link rewrite via the `sourcePath → route` index
 - upsert decision logic (find→patch vs create) against a mocked REST server
 - no writes occur under `--dry-run`; exit codes per spec
+- orphan reporting for missing page/post/configured-collection sources and
+  missing structure names, including foreign-repo and `--file` exclusions
 - preflight reports content and extra-input merge markers with file/line and a nonzero exit
 
 ## Non-goals
