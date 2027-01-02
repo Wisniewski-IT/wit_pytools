@@ -20,7 +20,8 @@ wit_pytools/payloadtools/
   links.py          rewrite_internal_links, split_target, is_external
   transforms.py     apply_transforms (config [{pattern, replacement}])
   preflight.py      html-outside-code + merge-marker publish-input checks
-  sync.py           sync_repo, process_entry, build_payload, _unchanged, FileResult
+  sync.py           sync_repo, scan_orphaned_docs, process_entry, build_payload,
+                    _unchanged, FileResult
   +intent/          INTENT.md
 wit_pytools/tests/payloadtools_{scan,meta,media,links,sync,cli,preflight}_test.py
 wit_pytools/tests/payloadtools_fakes.py     FakeClient (no _test suffix -> not collected)
@@ -79,10 +80,12 @@ sync_repo(config, client, *, only_file=None, media_only=False, dry_run=False)
     -> list[FileResult]
 process_entry(entry, config, client, route_index, *, media_only=False, dry_run=False)
     -> FileResult(relpath, status, detail)
-# statuses: created|updated|unchanged|skipped|failed
+# statuses: created|updated|unchanged|skipped|orphaned|failed
 # unchanged = compare title|slug|path|markdownRaw|sourceRepo + meta.title|description
 # PayloadAuthError propagates (run-level, exit 2); other exceptions -> failed (exit 1)
 # media_only: scan + image rewrite only; result created (>=1 upload) | unchanged
+# full sync/check: scan_orphaned_docs adds read-only orphaned results for
+# same-sourceRepo remote docs whose managed source vanished; --file/media skip it.
 ```
 
 Payload body: `{title, slug, path, markdownRaw, sourcePath, sourceRepo, meta:{title,description}}`. `title` falls back to slug; `sourceRepo` defaults to repo dir name (override: `source_repo` config key). Never send `_status`.
@@ -92,6 +95,7 @@ Payload body: `{title, slug, path, markdownRaw, sourcePath, sourceRepo, meta:{ti
 - `GET  /api/<collection>?where[sourcePath][equals]=<rel>&limit=1`
 - `POST /api/pages?draft=true` / `PATCH /api/pages/<id>?draft=true`
 - `GET  /api/media?where[sourceHash][equals]=<sha256>&limit=1`
+- `GET  /api/<collection>?where[sourceRepo][equals]=<repo>` — full-run orphan scan
 - `POST /api/media` — multipart `file` + `_payload` JSON (`alt`, `caption`, `sourceHash`, `sourcePath`)
 - `POST /api/globals/theme` — `{cssLight, cssDark}`
 - Auth header: `Authorization: users API-Key <key>` (dedicated `content-bot` user; no publish/delete permission)

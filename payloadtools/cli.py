@@ -76,7 +76,8 @@ def _build_parser():
 def _print_results(results, verbose):
     for result in results:
         line = f"{result.status:10} {result.relpath}"
-        if result.detail and (verbose or result.status in ("failed", "skipped")):
+        detail_statuses = ("failed", "skipped", "orphaned")
+        if result.detail and (verbose or result.status in detail_statuses):
             line += f"  ({result.detail})"
         print(line)
         log_message(line, level="INFO")

@@ -330,6 +330,138 @@ def test_only_file_unknown_raises(tmp_path):
         sync_repo(config, FakeClient(), only_file="+structure/missing.yml")
 
 
+def test_orphaned_pages_and_posts_reported_readonly():
+    """Missing same-repo sources report orphaned; foreign/manual docs do not."""
+    config = load_config(REPO)
+    docs = {
+        ("pages", "gone/page_webtext_locked.md"): {
+            "id": "p-old",
+            "sourcePath": "gone/page_webtext_locked.md",
+            "sourceRepo": "witrepo",
+        },
+        ("posts", "blog/alisa/gone_webtext_locked.md"): {
+            "id": "post-old",
+            "sourcePath": "blog/alisa/gone_webtext_locked.md",
+            "sourceRepo": "witrepo",
+        },
+        ("pages", "foreign_webtext_locked.md"): {
+            "id": "foreign-1",
+            "sourcePath": "foreign_webtext_locked.md",
+            "sourceRepo": "otherrepo",
+        },
+        ("pages", "manual"): {
+            "id": "manual-1",
+            "sourceRepo": "witrepo",
+        },
+        # exists locally but is not publishable; still counts as present here
+        ("pages", "notes_webtext_entwurf.md"): {
+            "id": "withdrawn-1",
+            "sourcePath": "notes_webtext_entwurf.md",
+            "sourceRepo": "witrepo",
+        },
+    }
+    client = FakeClient(docs=docs)
+    results = sync_repo(config, client)
+    orphans = {
+        result.relpath: result.detail
+        for result in results if result.status == "orphaned"
+    }
+    assert orphans == {
+        "gone/page_webtext_locked.md": "collection=pages id=p-old",
+        "blog/alisa/gone_webtext_locked.md": "collection=posts id=post-old",
+    }
+    assert client.deleted == []
+    assert all(update[1] not in {"p-old", "post-old"}
+               for update in client.updated)
+
+
+def test_orphan_scan_failure_is_collected():
+    """A collection scan error is a failed result, not a run abort."""
+
+    class ScanFailClient(FakeClient):
+        def find_docs(self, collection, params=None):
+            if collection == "pages":
+                raise RuntimeError("scan boom")
+            return super().find_docs(collection, params=params)
+
+    config = load_config(REPO)
+    results = sync_repo(config, ScanFailClient())
+    assert any(
+        result.relpath == "pages"
+        and result.status == "failed"
+        and "scan boom" in result.detail
+        for result in results
+    )
+
+
+def test_moved_webtext_reports_created_new_and_orphaned_old(tmp_path):
+    """Detect-only move handling: no reattach, old source is evidence."""
+    (tmp_path / ".arrcontent.yml").write_text(
+        "collection: pages\n", encoding="utf-8"
+    )
+    (tmp_path / "new").mkdir()
+    (tmp_path / "new" / "page_webtext.md").write_text(
+        "# Moved page\n", encoding="utf-8"
+    )
+    config = load_config(tmp_path)
+    client = FakeClient(docs={
+        ("pages", "old/page_webtext.md"): {
+            "id": "p-old",
+            "sourcePath": "old/page_webtext.md",
+            "sourceRepo": config.source_repo,
+        },
+    })
+    results = sync_repo(config, client)
+    statuses = _statuses(results)
+    assert statuses["new/page_webtext.md"] == "created"
+    assert statuses["old/page_webtext.md"] == "orphaned"
+
+
+def test_structure_orphan_reported_and_matching_name_not_orphaned(tmp_path):
+    config = _structure_repo(tmp_path, NAV_YAML)
+    client = FakeClient(docs={
+        ("structures", "navigation"): {
+            "id": "s-nav",
+            "name": "navigation",
+            "sourcePath": "structure/navigation.yml",
+            "sourceRepo": config.source_repo,
+        },
+        ("structures", "obsolete"): {
+            "id": "s-old",
+            "name": "obsolete",
+            "sourcePath": "+structure/obsolete.yml",
+            "sourceRepo": config.source_repo,
+        },
+    })
+    results = sync_repo(config, client)
+    orphans = {
+        result.relpath: result.detail
+        for result in results if result.status == "orphaned"
+    }
+    assert orphans == {
+        "+structure/obsolete.yml":
+            "collection=structures id=s-old name=obsolete"
+    }
+
+
+def test_only_file_and_media_only_skip_orphan_scan(tmp_path):
+    config = _structure_repo(tmp_path, NAV_YAML)
+    client = FakeClient(docs={
+        ("structures", "obsolete"): {
+            "id": "s-old",
+            "name": "obsolete",
+            "sourcePath": "+structure/obsolete.yml",
+            "sourceRepo": config.source_repo,
+        },
+    })
+    results = sync_repo(
+        config, client, only_file="+structure/navigation.yml"
+    )
+    assert not [r for r in results if r.status == "orphaned"]
+    results = sync_repo(config, client, media_only=True)
+    assert not [r for r in results if r.status == "orphaned"]
+
+
 def test_post_payload_fields():
     """blog/** routes to `posts` with taxonomy/cover fields."""
     config = load_config(REPO)
